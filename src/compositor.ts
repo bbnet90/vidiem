@@ -1227,7 +1227,7 @@ export class Compositor {
         let turn = 0
         for (const area of layer.clip.areas ?? []) {
             const grade = resolveGrade({ ...layer.clip, colour: area.colour, filter: area.filter, chroma: undefined }, 0)
-            if (!grade.hasColour && grade.blur <= 1e-4 && grade.sharpen <= 1e-4) continue
+            if (!area.cut && !grade.hasColour && grade.blur <= 1e-4 && grade.sharpen <= 1e-4) continue
             let top = this.getFbo("areaTop", w, h)
             const scratch = this.getFbo("areaScratch", w, h)
             this.bindTarget(top, 0, 0, 0, 0)
@@ -1238,13 +1238,16 @@ export class Compositor {
             if (grade.sharpen > 1e-4) top = this.runSharpen(top, scratch, grade.sharpen)
 
             const out = this.getFbo(turn++ % 2 ? "areaB" : "areaA", w, h)
+            // A mask has nothing around the shape
+            const around = area.cut ? this.getFbo("areaNone", w, h) : current
+            if (area.cut) this.bindTarget(around, 0, 0, 0, 0)
             this.bindTarget(out)
             gl.disable(gl.BLEND)
             const u = this.progArea.uniforms
             gl.useProgram(this.progArea.program)
             gl.bindVertexArray(this.quadVao)
             gl.activeTexture(gl.TEXTURE0)
-            gl.bindTexture(gl.TEXTURE_2D, current.tex)
+            gl.bindTexture(gl.TEXTURE_2D, around.tex)
             gl.uniform1i(u.uBase, 0)
             gl.activeTexture(gl.TEXTURE1)
             gl.bindTexture(gl.TEXTURE_2D, top.tex)

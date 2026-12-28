@@ -1,7 +1,7 @@
 // Shows the moment under the playhead and plays in step with the sound.
 import { mix, RATE } from "./audio"
 import { Compositor } from "./compositor"
-import { FrameReader } from "./media"
+import { light, FrameReader } from "./media"
 import { frameTime, pairsAt, Scene } from "./scene"
 import type { Store } from "./store"
 import { clipEnd, type Clip, type Id, type Project } from "./types"
@@ -48,7 +48,7 @@ export class Player {
         if (known) return known.reader
         const source = this.#store.project.sources.find(s => s.id === c.source)
         if (!source || source.kind === "audio") return null
-        const reader = new FrameReader(source)
+        const reader = new FrameReader(light(source))
         reader.onFrame = () => { if (!this.#store.playing) this.#draw() }
         this.#readers.set(c.id, { reader, playing: false })
         return reader
@@ -98,6 +98,12 @@ export class Player {
         for (const r of this.#readers.values()) r.reader.dispose()
         this.#readers.clear(); this.#compositor.dispose()
         void this.#audio?.close().catch(() => undefined); this.#audio = null
+    }
+    /** Another file stands behind this source now. */
+    renew(id: Id): void {
+        const clips = new Set(this.#store.project.tracks.flatMap(t => t.clips).filter(c => c.source === id).map(c => c.id))
+        for (const [k, r] of this.#readers) if (clips.has(k)) { r.reader.dispose(); this.#readers.delete(k); this.#compositor.forget(k) }
+        if (this.#store.playing) this.#restart(); else this.refresh()
     }
     pause(): void {
         const s = this.#store

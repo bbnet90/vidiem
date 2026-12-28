@@ -1,6 +1,6 @@
 // Opens video, sound and pictures and hands out frames, small pictures and sound.
 import { ALL_FORMATS, AudioBufferSink, BlobSource, CanvasSink, CustomSource, Input, VideoSampleSink, type InputAudioTrack, type InputVideoTrack, type VideoSample } from "mediabunny"
-import { imageAddress, readPart, type PickedFile } from "./host"
+import { call, imageAddress, readPart, type PickedFile } from "./host"
 import { newId, type Id, type Source } from "./types"
 
 /** Only in tests and in a browser: the files behind made-up paths. */
@@ -55,7 +55,21 @@ export function open(source: Source): Promise<Opened> {
     }
     return file
 }
+/** Light copies of heavy videos, only for looking at them while editing. The export always reads the original. */
+const copies = new Map<Id, Source | null>()
+export const heavy = (s: Source): boolean => s.kind === "video" && s.width * s.height * Math.max(24, s.fps) > 1920 * 1200 * 61
+export const light = (s: Source): Source => copies.get(s.id) ?? s
+/** Asks for the light copy of a heavy video. True once, when it can be used from now on. */
+export async function lighten(s: Source): Promise<boolean> {
+    if (!heavy(s) || copies.has(s.id)) return false
+    copies.set(s.id, null)
+    const file = await call("smallCopy", { path: s.path }).catch(() => null)
+    if (!file || !copies.has(s.id)) return false
+    copies.set(s.id, { ...s, id: s.id + ":light", path: file.path, size: file.size }); sinks.delete(s.id)
+    return true
+}
 export function closeAll(): void {
+    copies.clear()
     for (const f of files.values()) f.then(o => o.close(), () => undefined)
     files.clear(); peaks.clear(); small.clear(); waiting.clear(); sinks.clear()
 }
@@ -209,7 +223,7 @@ export function thumbnail(source: Source, time: number, ready: () => void): HTML
     if (known === null) return null
     small.set(key, null)
     line = line.then(async () => {
-        const file = await open(source), width = Math.max(8, Math.round(THUMB_HEIGHT * source.width / source.height))
+        const file = await open(light(source)), width = Math.max(8, Math.round(THUMB_HEIGHT * source.width / source.height))
         const c = new OffscreenCanvas(width, THUMB_HEIGHT), g = c.getContext("2d")!
         if (file.picture) g.drawImage(file.picture, 0, 0, width, THUMB_HEIGHT)
         else if (file.video) {

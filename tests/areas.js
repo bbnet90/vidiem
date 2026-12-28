@@ -25,6 +25,8 @@ try {
     await set([{ ...area, shape: "rectangle", x: .5, y: .5, width: .5, height: 1, feather: 0 }]); ok("rectangle, up to its corners", grey(px(.27, .03)) && grey(px(.73, .97)) && near(px(.23, .5), red) && near(px(.77, .5), red), px(.27, .03))
     await set([area, { ...area, id: "a2", x: .75 }]); ok("two areas", grey(px(.25, .25)) && grey(px(.75, .25)) && near(px(.5, .75), red))
     await set([{ ...area, colour: { blur: 1, sharpen: 1 } }]); ok("blur and sharpen in an area", near(px(.25, .25), red), px(.25, .25))
+    await set([{ ...area, colour: {}, cut: true }]); ok("a mask shows only the shape", near(px(.25, .25), red) && near(px(.75, .75), [0, 0, 0]), px(.75, .75))
+    await set([{ ...area, colour: {}, cut: true, outside: true }]); ok("a mask with a hole", near(px(.25, .25), [0, 0, 0]) && near(px(.75, .75), red))
     await set([area], { transform: { x: 0, y: 0, scale: 1, rotation: 180 } }); ok("the area turns with the clip", grey(px(.75, .75)) && near(px(.25, .25), red), px(.75, .75))
     await set([area], { transform: { x: 0, y: 0, scale: 1, rotation: 0 }, opacity: .5 }); ok("half see-through", px(.25, .25)[0] < 80 && Math.abs(px(.75, .75)[0] - 128) < 5, `${px(.25, .25)} ${px(.75, .75)}`)
     await set(undefined, { opacity: 1 })

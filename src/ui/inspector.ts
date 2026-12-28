@@ -1376,6 +1376,7 @@ export function startInspector(
             read: () => round(get().feather * 100), write: (v, commit) => patch({ feather: round(clamp(v / 100, 0, 1)) }, "feather", commit),
         })
         addToggleControl(sec, "Outside the shape", () => get().outside === true, on => patch({ outside: on || undefined }, "outside", true))
+        addToggleControl(sec, "Show only this area (mask)", () => get().cut === true, on => patch({ cut: on || undefined }, "cut", true))
         const remove = h("button", { type: "button", class: "ins-chip-btn" }, t("Delete this area"))
         remove.addEventListener("click", () => { write(list().filter(a => a.id !== id), "area-delete", true); store.pickArea(null) })
         sec.append(remove)

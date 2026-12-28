@@ -7,7 +7,7 @@ window.addEventListener("error", e => out.push("FAIL page error " + e.message));
 try {
     v.editor(v.newProject("Test")); await wait(200)
     await v.bin.pick("media")
-    ok("import", s.project.sources.length === 4, s.project.sources.map(x => [x.name, x.kind, x.width, x.height, x.fps, x.duration.toFixed(2)].join(":")).join(" "))
+    ok("import", s.project.sources.length === 6, s.project.sources.map(x => [x.name, x.kind, x.width, x.height, x.fps, x.duration.toFixed(2)].join(":")).join(" "))
     const id = n => s.project.sources.find(x => x.name === n).id
     v.bin.place(id("a.mp4"), 0, null); v.bin.place(id("b.mp4"), 8, null)
     ok("two clips on the main track", s.project.tracks[0].clips.length === 2 && s.project.width === 1920, s.project.width + "x" + s.project.height + "@" + s.project.fps)

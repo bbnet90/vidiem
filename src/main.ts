@@ -5,7 +5,8 @@ import { evenVolume, forgetSounds, mix } from "./audio"
 import { exportPicture, exportSize, exportVideo, Stopped, type ExportOptions } from "./export"
 import { call, onHost, writePart, type PickedFile, type Settings } from "./host"
 import { getLanguage, missing, setLanguage, t } from "./i18n"
-import { closeAll, FrameReader, localFiles, readSource } from "./media"
+import { closeAll, FrameReader, heavy, lighten, localFiles, readSource } from "./media"
+import * as media from "./media"
 import { Player } from "./player"
 import { frameTime } from "./scene"
 import { Store } from "./store"
@@ -243,6 +244,16 @@ function editor(project: Project): void {
     store.on("playing", () => play.replaceChildren(icon(store.playing ? "pause" : "play")))
     store.on("view", () => { zoom.value = String(Math.log(store.zoom / 2) / Math.log(1000) * 100) })
     store.on("project", () => { if (!editing || store.project === saved) return; clearTimeout(timer); timer = window.setTimeout(() => void save().catch(fail), 800) })
+    // Heavy videos get a light copy for the preview, one after the other
+    const asked = new Set<Id>()
+    store.on("project", () => {
+        for (const s of store.project.sources) {
+            if (asked.has(s.id) || !heavy(s)) continue
+            asked.add(s.id)
+            const now = player, slow = setTimeout(() => toast(t("Making a light copy of {0}, so that it plays smoothly", s.name)), 700)
+            void lighten(s).then(yes => { if (yes && player === now) now?.renew(s.id) }, () => undefined).finally(() => clearTimeout(slow))
+        }
+    })
     saved = project; editing = true; store.open(project)
     if (store.duration) requestAnimationFrame(() => view.fit())
 }
@@ -295,5 +306,5 @@ async function start(): Promise<void> {
     void call("started", null).catch(() => undefined)
 }
 // For tests
-Object.assign(window, { vidiem: { missing, mix, edit, store, act, localFiles, get player() { return player }, get bin() { return bin }, doExport, exportVideo, editor, newProject, round } })
+Object.assign(window, { vidiem: { missing, mix, media, edit, store, act, localFiles, get player() { return player }, get bin() { return bin }, doExport, exportVideo, editor, newProject, round } })
 void start()

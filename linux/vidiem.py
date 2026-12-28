@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """ViDiem as a Linux window: the page inside GTK and WebKit, plus files, saved projects and captions. No server."""
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 PAGE = next((p for p in (HERE / "dist", HERE.parent / "dist") if (p / "index.html").is_file()), HERE)
 DATA = Path(GLib.get_user_data_dir()) / "vidiem"
 CONFIG = Path(GLib.get_user_config_dir()) / "vidiem"
+SMALL = Path(GLib.get_user_cache_dir()) / "vidiem"  # working copies of heavy videos: can be made again at any time
 OPENROUTER = "https://openrouter.ai/api/v1/audio/transcriptions"
 KINDS = {
     "image": ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif"],
@@ -122,6 +125,51 @@ def transcribe(body):
             return {"status": error.code, "body": None}
     except (OSError, ValueError) as error:
         return {"status": 0, "body": {"error": {"message": str(getattr(error, "reason", error))}}}
+
+
+class SmallCopies:
+    """Makes light copies of heavy videos for the preview, one after the other, with ffmpeg."""
+    one = threading.Lock()
+    running, closed = None, False
+
+    @classmethod
+    def make(cls, path):
+        if not shutil.which("ffmpeg"):
+            return None
+        state = os.stat(path)
+        place = SMALL / (hashlib.sha256(f"{path}|{state.st_size}|{state.st_mtime_ns}|1".encode()).hexdigest()[:32] + ".mp4")
+        with cls.one:
+            if place.is_file():
+                os.utime(place)
+                return str(place)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            half = place.with_suffix(".part")
+            size = "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)':flags=fast_bilinear,format=yuv420p"
+            for coder in (["libx264", "-preset", "ultrafast", "-crf", "24"], ["h264_nvenc", "-preset", "p2", "-cq", "26"], ["libopenh264", "-b:v", "6M"]):
+                if cls.closed:
+                    return None
+                cls.running = subprocess.Popen(["nice", "-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", "file:" + path, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
+                                                "-vf", size, "-c:v", *coder, "-g", "15", "-bf", "0", "-fps_mode", "passthrough", "-f", "mp4", "file:" + str(half)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                good = cls.running.wait() == 0
+                cls.running = None
+                if good:
+                    os.replace(half, place)
+                    return str(place)
+                half.unlink(missing_ok=True)
+        return None
+
+    @classmethod
+    def stop(cls):
+        cls.closed = True
+        if program := cls.running:
+            program.terminate()
+
+    @staticmethod
+    def tidy():
+        """Copies that nobody used for 30 days go away."""
+        for place in SMALL.glob("*.mp4"):
+            if time.time() - place.stat().st_mtime > 30 * 86400:
+                place.unlink(missing_ok=True)
 
 
 class Host:
@@ -390,6 +438,17 @@ class Window(Adw.ApplicationWindow):
                         found = {"status": 0, "body": {"error": {"message": str(error)}}}
                     GLib.idle_add(answer, found)
                 threading.Thread(target=work, daemon=True).start()
+            elif name == "smallCopy":
+                if data["path"] not in self.host.allowed:
+                    raise PermissionError("This file was not chosen")
+
+                def copy():
+                    try:
+                        made = SmallCopies.make(data["path"])
+                    except OSError:
+                        made = None
+                    GLib.idle_add(lambda: answer(made and self.host.allow(made)))
+                threading.Thread(target=copy, daemon=True).start()
             elif re.fullmatch(r"[a-zA-Z]+", name) and hasattr(self.host, "do_" + name):
                 answer(getattr(self.host, "do_" + name)(data))
             else:
@@ -499,7 +558,9 @@ class App(Adw.Application):
 def main():
     GLib.set_application_name("ViDiem")
     Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+    SmallCopies.tidy()
     app = App()
+    app.connect("shutdown", lambda _app: SmallCopies.stop())
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, app.quit)
     return app.run(sys.argv)
 

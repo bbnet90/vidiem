@@ -1321,7 +1321,7 @@ const checkAreas = (raw: unknown, label: string): Area[] => {
         const n = (key: string, min: number, max: number): number => clamp(reqFinite(a, key, `${at}.${key}`), min, max)
         return {
             id: reqString(a, "id", `${at}.id`, true), shape: a.shape, x: n("x", -1, 2), y: n("y", -1, 2), width: n("width", .01, 3), height: n("height", .01, 3), feather: n("feather", 0, 1),
-            ...(a.outside === true && { outside: true }), colour: checkColour(a.colour, `${at}.colour`), ...(a.filter !== undefined && { filter: checkFilter(a.filter, `${at}.filter`) }),
+            ...(a.outside === true && { outside: true }), ...(a.cut === true && { cut: true }), colour: checkColour(a.colour, `${at}.colour`), ...(a.filter !== undefined && { filter: checkFilter(a.filter, `${at}.filter`) }),
         }
     })
 }

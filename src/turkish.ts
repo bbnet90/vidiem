@@ -339,4 +339,6 @@ export const TURKISH: Record<string, string> = {
     "Even out the loudness": "Ses yüksekliğini dengele",
     "The pitch follows the speed": "Ses tonu hızla değişsin",
     "Volume: {0}%": "Ses: %{0}",
+    "Making a light copy of {0}, so that it plays smoothly": "Akıcı oynasın diye {0} için hafif bir kopya hazırlanıyor",
+    "Show only this area (mask)": "Yalnızca bu bölgeyi göster (maske)",
 }
