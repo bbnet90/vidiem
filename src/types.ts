@@ -72,6 +72,12 @@ export interface Clip {
     fadeIn: number // of the sound
     fadeOut: number
     muted?: boolean
+    /** The pitch follows the speed, like a tape. Without it a faster voice keeps its height. */
+    pitch?: boolean
+    /** 0-1: how loud it stays while other clips are heard. */
+    duck?: number
+    /** 0-1: how much steady noise is taken away. */
+    clean?: number
     opacity: number
     transform: Transform
     crop?: Crop

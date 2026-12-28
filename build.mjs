@@ -1,4 +1,5 @@
 import { build } from "esbuild"
+import { existsSync } from "node:fs"
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 
 const read = p => readFile(p, "utf8")
@@ -6,7 +7,7 @@ await rm("dist", { recursive: true, force: true }); await mkdir("dist")
 const common = { bundle: true, target: "es2022", legalComments: "none", logLevel: "warning" }
 await build({ ...common, entryPoints: ["src/main.ts"], outfile: "dist/app.js", format: "iife", minify: !process.env.DEV })
 // The parts that are tested by themselves
-await build({ ...common, entryPoints: ["src/edit.ts", "src/captions.ts"], outdir: "dist", format: "esm" })
+await build({ ...common, entryPoints: ["src/edit.ts", "src/captions.ts", "src/stretch.ts", "src/loudness.ts", "src/denoise.ts"].filter(f => existsSync(f)), outdir: "dist", format: "esm" })
 // Only the icons that are used
 const code = (await Promise.all((await readdir("src", { recursive: true })).filter(f => f.endsWith(".ts")).map(f => read("src/" + f)))).join("\n")
 let icons = ""

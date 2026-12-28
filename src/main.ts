@@ -1,6 +1,7 @@
 // Puts the parts together: start screen, editor, shortcuts, saving, export
 import { deleteClips, detachAudio, duplicateClips, findClip, newProject, checkProject, pasteClips, setTransition, splitClips, trimClip, updateClips, addClip, addSource, defaultClip } from "./edit"
 import * as edit from "./edit"
+import { evenVolume, forgetSounds, mix } from "./audio"
 import { exportPicture, exportSize, exportVideo, Stopped, type ExportOptions } from "./export"
 import { call, onHost, writePart, type PickedFile, type Settings } from "./host"
 import { getLanguage, missing, setLanguage, t } from "./i18n"
@@ -76,6 +77,15 @@ const act = {
     mute: () => { const c = store.chosen; if (c.length) store.change(updateClips(store.project, c.map(x => x.id), { muted: !c.every(x => x.muted) || undefined })) },
     all: () => store.select(store.project.tracks.filter(k => !k.locked).flatMap(k => k.clips.map(c => c.id))),
     step: (frames: number) => { player!.pause(); store.seek(Math.round(store.time * store.project.fps + frames) / store.project.fps) }
+}
+async function even(id: Id): Promise<void> {
+    const c = findClip(store.project, id)?.clip, source = c && store.project.sources.find(s => s.id === c.source)
+    if (!c || !source) return
+    try {
+        const volume = Math.round(await evenVolume(c, source) * 100) / 100
+        if (!findClip(store.project, id)) return
+        store.change(updateClips(store.project, [id], x => { const { volume: _old, ...keys } = x.keys ?? {}; return { volume, keys: Object.keys(keys).length ? keys : undefined } })); toast(t("Volume: {0}%", Math.round(volume * 100)))
+    } catch (error) { fail(error) }
 }
 /** The picture under the playhead becomes a photo of 2 seconds between the two halves. */
 async function freeze(id: Id): Promise<void> {
@@ -193,7 +203,7 @@ function transition(id: Id): void {
 }
 
 function editor(project: Project): void {
-    editing = false; player?.dispose(); closeAll(); store.clear()
+    editing = false; player?.dispose(); closeAll(); forgetSounds(); store.clear()
     const stage = el("div", { class: "stage" }), canvas = el("canvas"), lines = el("section", { class: "lines", label: t("Timeline") }), side = el("aside", { class: "inspector", label: t("Settings of the chosen clip") }), left = el("aside", { class: "bin", label: t("Things to add") })
     const name = el("input", { type: "text", label: t("Project name"), maxlength: "80", on: { change: () => store.change({ ...store.project, name: name.value.trim() || t("Untitled") }), keydown: (e: KeyboardEvent) => { if (e.key === "Enter") name.blur() } } })
     const undo = button({ icon: "undo-2", hint: "Undo", key: "Ctrl+Z", run: () => store.undo() }), redo = button({ icon: "redo-2", hint: "Redo", key: "Ctrl+Shift+Z", run: () => store.redo() })
@@ -221,7 +231,7 @@ function editor(project: Project): void {
     player = new Player(store, canvas)
     startStage(stage, store, player); stage.append(empty)
     bin = startBin(left, store, settings, saveSettings, p => { editor(p); saved = null; void save().catch(fail) })
-    startInspector(side, store, player, { fonts: () => fonts, freeze: id => void freeze(id), projectSettings: () => store.project, setProject: change => store.change({ ...store.project, ...change }, "project") })
+    startInspector(side, store, player, { fonts: () => fonts, freeze: id => void freeze(id), even, projectSettings: () => store.project, setProject: change => store.change({ ...store.project, ...change }, "project") })
     const view = startTimeline(lines, store, player, {
         openTransition: transition, dropSource: (id, at, track) => bin!.place(id, at, track),
         menu: (e, id) => { const c = findClip(store.project, id)?.clip; menu(e, [["scissors", "Split at the playhead", "Ctrl+B", act.split], ["copy", "Copy", "Ctrl+C", act.copy], ["copy", "Duplicate", "Ctrl+D", act.duplicate], c?.kind === "video" ? ["audio-lines", "Separate the sound", "Ctrl+Shift+S", act.detach] : null, c?.kind === "video" ? ["snowflake", "Freeze this picture", "", () => void freeze(id)] : null, ["volume-x", "Mute", "M", act.mute], ["trash-2", "Delete", "Del", act.remove]]) }
@@ -243,7 +253,7 @@ async function home(): Promise<void> {
     await finishRecording()
     player?.pause()
     try { await save() } catch (error) { return fail(error) } // stay: the work is still only here
-    editing = false; player?.dispose(); closeAll(); store.clear(); player = null; bin = null; timeline = null
+    editing = false; player?.dispose(); closeAll(); forgetSounds(); store.clear(); player = null; bin = null; timeline = null
     const cards = await call("projects", null).catch(() => [])
     app.replaceChildren(el("div", { class: "start" }, el("h1", {}, "ViDiem"), el("p", {}, t("Cut videos on your own computer. No account, no upload.")), button({ icon: "plus", text: "New project", class: "main", run: () => editor(newProject(t("Untitled"))) }),
         el("div", { class: "cards" }, ...cards.map(c => el("div", { class: "card" }, el("button", { type: "button", on: { click: () => void call("projectLoad", { id: c.id }).then(p => editor(checkProject(p))).catch(fail) } }, c.picture.startsWith("data:image/jpeg;") ? el("img", { src: c.picture, alt: "" }) : el("span", { class: "none" }), el("strong", {}, c.name), el("small", {}, `${clock(c.duration)} · ${new Date(c.changed).toLocaleDateString(getLanguage())}`)),
@@ -285,5 +295,5 @@ async function start(): Promise<void> {
     void call("started", null).catch(() => undefined)
 }
 // For tests
-Object.assign(window, { vidiem: { missing, edit, store, act, localFiles, get player() { return player }, get bin() { return bin }, doExport, exportVideo, editor, newProject, round } })
+Object.assign(window, { vidiem: { missing, mix, edit, store, act, localFiles, get player() { return player }, get bin() { return bin }, doExport, exportVideo, editor, newProject, round } })
 void start()

@@ -1490,6 +1490,9 @@ const checkClip = (
     if (muted !== undefined) clip.muted = muted
     if (blurBack !== undefined) clip.blurBack = blurBack
     if (caption !== undefined) clip.caption = caption
+    if (raw.pitch === true) clip.pitch = true
+    if (raw.duck !== undefined) clip.duck = clamp(reqFinite(raw, "duck", `${label}.duck`), 0, 1)
+    if (raw.clean !== undefined) clip.clean = clamp(reqFinite(raw, "clean", `${label}.clean`), 0, 1)
     if (raw.crop !== undefined) clip.crop = checkCrop(raw.crop, `${label}.crop`)
     if (raw.blend !== undefined) {
         if (!isOneOf(raw.blend, BLEND_MODES)) throw new Error(`Invalid project: ${label}.blend is invalid`)

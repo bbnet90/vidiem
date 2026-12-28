@@ -333,4 +333,10 @@ export const TURKISH: Record<string, string> = {
     "Your sound is ready": "Ses dosyan hazır",
     "Click to find it": "Bulmak için tıkla",
     "This is another kind of file": "Bu başka türde bir dosya",
+    "Quieter while others speak": "Başkası konuşurken kısılsın",
+    "Loudness while others speak": "Konuşma sırasındaki ses",
+    "Remove noise": "Gürültüyü azalt",
+    "Even out the loudness": "Ses yüksekliğini dengele",
+    "The pitch follows the speed": "Ses tonu hızla değişsin",
+    "Volume: {0}%": "Ses: %{0}",
 }

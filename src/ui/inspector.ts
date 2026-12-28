@@ -32,6 +32,8 @@ export interface InspectorActions {
     fonts(): string[]
     pickColour?(): Promise<string | null>
     freeze(clipId: Id): void
+    /** Sets the volume so that the clip is as loud as speech should be. */
+    even(id: Id): Promise<void>
     projectSettings(): { width: number; height: number; fps: number }
     setProject(change: Partial<Pick<Project, "width" | "height" | "fps" | "background" | "name">>): void
 }
@@ -1396,7 +1398,7 @@ export function startInspector(
     const buildSoundTab = (container: HTMLElement, clipId: Id): void => {
         const getClip = (): Clip => getSingleClip(clipId)!
         const sec = addSection(container, "Sound", () =>
-            applyUpdate([clipId], { volume: 1, muted: false, fadeIn: 0, fadeOut: 0 }, "sound-reset", true),
+            applyUpdate([clipId], { volume: 1, muted: false, fadeIn: 0, fadeOut: 0, duck: undefined, clean: undefined }, "sound-reset", true),
         )
 
         addSliderControl(sec, {
@@ -1437,6 +1439,19 @@ export function startInspector(
             read: () => round(getClip().fadeOut),
             write: (v, commit) => applyUpdate([clipId], { fadeOut: round(clamp(v, 0, 10)) }, "fade-out", commit),
         })
+
+        addToggleControl(sec, "Quieter while others speak", () => getClip().duck !== undefined, on => applyUpdate([clipId], { duck: on ? 0.25 : undefined }, "duck", true))
+        addSliderControl(sec, {
+            label: "Loudness while others speak", min: 0, max: 100, step: 1, defaultValue: 25, unit: "%", precision: 0, disabled: () => getClip().duck === undefined,
+            read: () => round((getClip().duck ?? 0.25) * 100), write: (v, commit) => { if (getClip().duck !== undefined) applyUpdate([clipId], { duck: round(clamp(v / 100, 0, 1)) }, "duck-level", commit) },
+        })
+        addSliderControl(sec, {
+            label: "Remove noise", min: 0, max: 100, step: 1, defaultValue: 0, unit: "%", precision: 0,
+            read: () => round((getClip().clean ?? 0) * 100), write: (v, commit) => applyUpdate([clipId], { clean: v > 0 ? round(clamp(v / 100, 0, 1)) : undefined }, "clean", commit),
+        })
+        const evenBtn = h("button", { type: "button", class: "ins-action-btn" }, iconEl("audio-lines"), h("span", undefined, t("Even out the loudness")))
+        evenBtn.addEventListener("click", () => { evenBtn.disabled = true; void actions.even(clipId).finally(() => { evenBtn.disabled = false }) })
+        sec.append(evenBtn)
 
         if (getClip().kind === "video") {
             const detachBtn = h("button", { type: "button", class: "ins-action-btn" },
@@ -1485,6 +1500,8 @@ export function startInspector(
             return { sp, btn }
         })
         sec.append(presetGrid)
+
+        addToggleControl(sec, "The pitch follows the speed", () => getClip().pitch === true, on => applyUpdate([clipId], { pitch: on || undefined }, "pitch", true))
 
         const lenLine = h("div", { class: "ins-meta" })
         sec.append(lenLine)
