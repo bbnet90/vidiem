@@ -1,0 +1,21 @@
+{
+  "name": "vidiem",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "mediabunny": "^1.66.8"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "lucide-static": "^1.96.0",
+    "playwright": "^1.66.1",
+    "typescript": "^5.9.3"
+  }
+}

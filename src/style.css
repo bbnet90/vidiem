@@ -1,0 +1,70 @@
+@font-face { font-family: Inter; src: url(inter-latin.woff2) format("woff2"); font-weight: 100 900; font-display: block }
+@font-face { font-family: Inter; src: url(inter-latin-ext.woff2) format("woff2"); font-weight: 100 900; font-display: block; unicode-range: U+100-2BA, U+1E00-1E9F, U+20A0-20C0 }
+:root {
+    color-scheme: dark;
+    --bg: #101114; --surface: #17191e; --raised: #22252c; --line: #2e323b; --text: #eceef2; --muted: #9ba1ae;
+    --accent: #f2a33a; --on-accent: #1b1204; --danger: #ff6b61;
+    --clip-video: #2f5d8c; --clip-image: #6a4f94; --clip-text: #a5553a; --clip-audio: #2b7a5d;
+}
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.4 Inter, sans-serif }
+button, input, select, textarea { font: inherit; color: inherit }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 4px 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; cursor: pointer }
+button:hover:not(:disabled) { background: var(--raised) }
+button:disabled { opacity: .4; cursor: default }
+button[aria-pressed=true], button[aria-selected=true] { color: var(--accent); background: var(--raised) }
+button.main { background: var(--accent); color: var(--on-accent); font-weight: 650 }
+button.main:hover:not(:disabled) { background: #ffb858 }
+button.quiet { border-color: var(--line) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+input[type=text], input[type=password], input[type=number], input[type=search], select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; min-height: 30px }
+select { appearance: auto }
+.icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round }
+#app { height: 100% }
+.editor { height: 100%; display: grid; grid-template: 46px minmax(180px, 1fr) 6px 40px var(--timeline, 290px) / minmax(250px, 330px) minmax(260px, 1fr) minmax(270px, 340px); background: var(--line); column-gap: 1px }
+.editor > * { background: var(--surface); min-width: 0; min-height: 0 }
+.top { grid-area: 1 / 1 / 2 / 4; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--line) }
+.top .brand { font-weight: 750; letter-spacing: -.02em; font-size: 15px; margin-right: 6px }
+.top input { background: transparent; border-color: transparent; text-align: center; margin: 0 auto; width: 280px }
+.top input:hover, .top input:focus { border-color: var(--line) }
+.bin { grid-area: 2 / 1; display: grid; grid-template-columns: 74px 1fr; overflow: hidden }
+.bin nav { display: flex; flex-direction: column; padding: 6px; gap: 2px; border-right: 1px solid var(--line); overflow: auto }
+.bin nav button { flex-direction: column; gap: 3px; font-size: 11px; padding: 7px 0 }
+.bin .body { overflow: auto; padding: 12px }
+.bin h2 { font-size: 13px; margin: 0 0 10px } .bin h3 { font-size: 12px; color: var(--muted); font-weight: 550; margin: 14px 0 6px }
+.bin p { color: var(--muted); margin: 8px 0 }
+.bin .wide { width: 100% }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px }
+.tile { position: relative; display: block; padding: 0; min-width: 0; text-align: left; border: 1px solid var(--line); overflow: hidden; background: var(--bg) }
+.tile .face { display: flex; align-items: center; justify-content: center; height: 62px; background: #08090b; color: var(--muted) }
+.tile canvas { width: 100%; height: 100%; object-fit: contain }
+.tile .name { display: block; padding: 4px 7px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tile .length { position: absolute; right: 4px; top: 44px; background: #000b; border-radius: 4px; padding: 0 4px; font-size: 10px }
+.tile.lost { border-color: var(--danger) }
+.cues { display: grid; gap: 6px; margin-top: 10px } .cues label { display: grid; grid-template-columns: 44px 1fr; gap: 6px; align-items: start; color: var(--muted); font-size: 11px }
+.cues textarea { color: var(--text); font-size: 13px; resize: vertical; min-height: 34px }
+.field { display: grid; gap: 4px; margin: 10px 0 } .field > span { color: var(--muted) } .field > * { width: 100% }
+.player { grid-area: 2 / 2; display: grid; grid-template-rows: 1fr 40px; background: var(--bg) }
+.stage { position: relative; overflow: hidden; min-height: 0 }
+.stage canvas { position: absolute; box-shadow: 0 0 0 1px var(--line) }
+.stage svg.handles { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
+.handles polygon { fill: transparent; stroke: var(--accent); stroke-width: 1.5; cursor: move } .handles circle { fill: #fff; stroke: var(--accent); stroke-width: 1.5; cursor: nwse-resize } .handles circle.turn { cursor: grab } .handles line { stroke: var(--accent) } .handles .guide { stroke-dasharray: 4 3 }
+.stage .empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--muted); pointer-events: none } .stage .empty button { pointer-events: auto }
+.transport { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 10px; background: var(--surface); font-variant-numeric: tabular-nums }
+.transport .time { margin-right: auto } .transport .time b { color: var(--accent); font-weight: 600 } .transport .right { margin-left: auto; display: flex; gap: 4px }
+.inspector { grid-area: 2 / 3; overflow: auto }
+.divider { grid-area: 3 / 1 / 4 / 4; cursor: row-resize; background: var(--bg) !important; touch-action: none } .divider:hover { background: var(--line) !important }
+.tools { grid-area: 4 / 1 / 5 / 4; display: flex; align-items: center; gap: 3px; padding: 0 10px; border-bottom: 1px solid var(--line) } .tools i { width: 1px; height: 18px; background: var(--line); margin: 0 5px } .tools .right { margin-left: auto; display: flex; align-items: center; gap: 3px }
+.lines { grid-area: 5 / 1 / 6 / 4; overflow: hidden }
+dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 22px; width: min(440px, 92vw); max-height: 88vh; overflow: auto } dialog::backdrop { background: #000a }
+dialog h2 { margin: 0 0 12px; font-size: 17px } dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px } dialog table { width: 100%; border-collapse: collapse } dialog td { padding: 4px 0; border-bottom: 1px solid var(--line) } dialog td:last-child { text-align: right; color: var(--muted) }
+progress { width: 100%; height: 8px; accent-color: var(--accent) }
+.menu { position: fixed; z-index: 50; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 5px; box-shadow: 0 10px 30px #0008; display: grid; min-width: 200px } .menu button { justify-content: flex-start } .menu button small { margin-left: auto; padding-left: 18px; color: var(--muted) }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; background: var(--text); color: var(--bg); border-radius: 10px; padding: 10px 16px; max-width: 70vw; transition: .18s; z-index: 90 } #toast.on { opacity: 1; transform: translate(-50%, 0) } #toast.problem { background: var(--danger); color: #230300 }
+.start { height: 100%; overflow: auto; padding: 7vh max(6vw, 30px) } .start h1 { font-size: 34px; letter-spacing: -.035em; margin: 0 0 4px } .start > p { color: var(--muted); margin: 0 0 26px }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin-top: 30px }
+.card { position: relative } .card > button:first-child { display: block; width: 100%; padding: 0; text-align: left; border: 1px solid var(--line); background: var(--surface); overflow: hidden } .card img, .card .none { display: block; width: 100%; height: 108px; object-fit: contain; background: #08090b } .card strong, .card small { display: block; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .card strong { padding-top: 8px } .card small { color: var(--muted); padding-bottom: 9px } .card .remove { position: absolute; right: 5px; top: 5px; background: #000a }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+input[type=range], input[type=checkbox], select { accent-color: var(--accent) }
+.ins-tabs button .icon { display: none }
+.stage .icon { width: 30px; height: 30px } .stage button .icon { width: 17px; height: 17px }
