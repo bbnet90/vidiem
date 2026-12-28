@@ -90,7 +90,7 @@ export class Player {
         this.#audio ??= new AudioContext({ sampleRate: RATE, latencyHint: "interactive" })
         const run = this.#run
         s.playing = true; s.emit("playing")
-        await Promise.race([this.#audio.resume(), new Promise(r => setTimeout(r, 300))])
+        await Promise.race([this.#audio.resume().catch(() => undefined), new Promise(r => setTimeout(r, 300))])
         if (s.playing && run === this.#run) this.#restart()
     }
     dispose(): void {

@@ -223,12 +223,12 @@ export function thumbnail(source: Source, time: number, ready: () => void): HTML
     if (known === null) return null
     small.set(key, null)
     line = line.then(async () => {
-        const file = await open(light(source)), width = Math.max(8, Math.round(THUMB_HEIGHT * source.width / source.height))
+        const from = light(source), file = await open(from), width = Math.max(8, Math.round(THUMB_HEIGHT * source.width / source.height))
         const c = new OffscreenCanvas(width, THUMB_HEIGHT), g = c.getContext("2d")!
         if (file.picture) g.drawImage(file.picture, 0, 0, width, THUMB_HEIGHT)
         else if (file.video) {
-            let sink = sinks.get(source.id)
-            if (!sink) sinks.set(source.id, sink = new CanvasSink(file.video, { width, height: THUMB_HEIGHT, fit: "fill" }))
+            let sink = sinks.get(from.id)
+            if (!sink) sinks.set(from.id, sink = new CanvasSink(file.video, { width, height: THUMB_HEIGHT, fit: "fill" }))
             const found = await sink.getCanvas(Math.max(second, await file.video.getFirstTimestamp()))
             if (!found) return
             g.drawImage(found.canvas, 0, 0)

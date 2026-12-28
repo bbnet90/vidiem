@@ -100,7 +100,8 @@ async function freeze(id: Id): Promise<void> {
         const [w, h] = "displayWidth" in image ? [image.displayWidth, image.displayHeight] : [image.width, image.height]
         const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d")!.drawImage(image as CanvasImageSource, 0, 0)
         const blob = await new Promise<Blob>((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("No picture")), "image/jpeg", .95))
-        const file = await call("keepPicture", { project: store.project.id, data: btoaBytes(new Uint8Array(await blob.arrayBuffer())) })
+        if (store.project.id !== project || !findClip(store.project, id)) return
+        const file = await call("keepPicture", { project, data: btoaBytes(new Uint8Array(await blob.arrayBuffer())) })
         const photo = await readSource(file)
         photo.name = t("Still of {0}", source.name)
         if (store.project.id !== project || !findClip(store.project, id)) return
@@ -119,7 +120,7 @@ async function savePicture(): Promise<void> {
     let id = ""
     try {
         player!.pause()
-        const p = store.project, blob = await exportPicture(p, store.time, Math.min(p.width, p.height)), path = await call("saveAs", { name: `${p.name || "vidiem"} ${clock(store.time).replaceAll(":", "-")}`, kind: "png" })
+        const p = store.project, blob = await exportPicture(p, Math.max(0, Math.min(store.time, store.duration - .5 / p.fps)), Math.min(p.width, p.height)), path = await call("saveAs", { name: `${p.name || "vidiem"} ${clock(store.time).replaceAll(":", "-")}`, kind: "png" })
         if (!path) return
         id = await call("writeOpen", { path })
         await writePart(id, 0, new Uint8Array(await blob.arrayBuffer()))
@@ -127,29 +128,34 @@ async function savePicture(): Promise<void> {
     } catch (error) { fail(error) } finally { if (id) await call("writeClose", { id, keep: false }).catch(() => undefined) }
 }
 // Recording a voice while the video plays
-let recording: { at: number; project: Id } | null = null
-async function record(b: HTMLButtonElement): Promise<void> {
-    if (b.disabled) return
+let recording: { at: number; project: Id } | null = null, working: Promise<void> | null = null
+function record(b: HTMLButtonElement): Promise<void> {
+    if (working) return working
     b.disabled = true
-    try {
-        if (!recording) {
-            const at = store.time >= store.duration - .02 ? store.duration : store.time
-            await call("recordStart", { project: store.project.id })
-            recording = { at, project: store.project.id }
-            if (at < store.duration) void player!.play()
-        } else {
-            const { at, project } = recording
-            recording = null; player?.pause()
-            const file = await call("recordStop", { keep: true })
-            if (!file || store.project.id !== project) return
-            const source = await readSource(file); source.name = t("Voice recording")
-            const clip = defaultClip("audio", source)
-            store.change(addClip(addSource(store.project, source), clip, { at, magnet: false })); store.select([clip.id])
-        }
-    } catch (error) { recording = null; fail(error) } finally { b.disabled = false; b.classList.toggle("recording", !!recording); b.setAttribute("aria-pressed", String(!!recording)) }
+    return working = (recording ? endRecording() : startRecording()).catch(error => { recording = null; fail(error) }).finally(() => { working = null; b.disabled = false; b.classList.toggle("recording", !!recording); b.setAttribute("aria-pressed", String(!!recording)) })
 }
-
-const finishRecording = async (): Promise<void> => { const b = app.querySelector<HTMLButtonElement>(".tools .mic"); if (recording && b) await record(b) }
+async function startRecording(): Promise<void> {
+    const project = store.project.id, at = store.time >= store.duration - .02 ? store.duration : store.time
+    await call("recordStart", { project })
+    if (!editing || store.project.id !== project) { await call("recordStop", { keep: false }); return }
+    recording = { at, project }
+    if (at < store.duration) void player?.play()
+}
+async function endRecording(): Promise<void> {
+    const { at, project } = recording!
+    recording = null; player?.pause()
+    const file = await call("recordStop", { keep: true })
+    if (!file || store.project.id !== project) return
+    const source = await readSource(file); source.name = t("Voice recording")
+    const clip = defaultClip("audio", source)
+    store.change(addClip(addSource(store.project, source), clip, { at, magnet: false })); store.select([clip.id])
+}
+/** Before the project is left: the recording belongs to it. */
+async function finishRecording(): Promise<void> {
+    if (working) await working
+    const b = app.querySelector<HTMLButtonElement>(".tools .mic")
+    if (recording && b) await record(b)
+}
 
 // The finished video
 function askExport(): void {
@@ -222,7 +228,7 @@ function editor(project: Project): void {
     const mic: HTMLButtonElement = button({ class: "mic", icon: "mic", hint: "Record your voice from the playhead", key: "R", pressed: false, run: () => void record(mic) })
     const zoom = el("input", { type: "range", min: "0", max: "100", label: t("Zoom of the timeline"), style: { width: "110px" }, on: { input: () => view.zoomBy(2 * Math.pow(1000, +zoom.value / 100) / store.zoom, store.time) } })
     root.append(
-        el("header", { class: "top" }, el("span", { class: "brand" }, "ViDiem"), button({ icon: "house", hint: "All projects", run: () => void home() }), undo, redo, name, button({ icon: "keyboard", hint: "Shortcuts", run: showShortcuts }), button({ text: getLanguage() === "tr" ? "English" : "Türkçe", hint: "Change the language", run: () => { if (exporting || recording) return; player?.pause(); settings.language = getLanguage() === "tr" ? "en" : "tr"; setLanguage(settings.language); saveSettings(); void save().then(() => editor(store.project), fail) } }), button({ icon: "upload", text: "Export", hint: "Export", key: "Ctrl+E", class: "main", run: askExport })),
+        el("header", { class: "top" }, el("span", { class: "brand" }, "ViDiem"), button({ icon: "house", hint: "All projects", run: () => void home() }), undo, redo, name, button({ icon: "keyboard", hint: "Shortcuts", run: showShortcuts }), button({ text: getLanguage() === "tr" ? "English" : "Türkçe", hint: "Change the language", run: () => { if (exporting || recording || working) return; player?.pause(); settings.language = getLanguage() === "tr" ? "en" : "tr"; setLanguage(settings.language); saveSettings(); void save().then(() => editor(store.project), fail) } }), button({ icon: "upload", text: "Export", hint: "Export", key: "Ctrl+E", class: "main", run: askExport })),
         left, el("section", { class: "player", label: t("Player") }, stage, el("div", { class: "transport" }, time, button({ icon: "step-back", hint: "One frame back", key: "←", run: () => act.step(-1) }), play, button({ icon: "step-forward", hint: "One frame forward", key: "→", run: () => act.step(1) }), el("span", { class: "right" }, button({ icon: "camera", hint: "Save this picture", run: () => void savePicture() }), button({ icon: "maximize", hint: "Full screen", key: "F", run: () => void full() })))), side, divider,
         el("div", { class: "tools", role: "toolbar", label: t("Editing tools") }, toggle({ icon: "slice", hint: "Blade", key: "B", name: "blade" }), button({ icon: "scissors", hint: "Split at the playhead", key: "Ctrl+B", run: act.split }), button({ icon: "arrow-left-to-line", hint: "Cut off the left side", key: "Q", run: () => act.trim("start") }), button({ icon: "arrow-right-to-line", hint: "Cut off the right side", key: "W", run: () => act.trim("end") }), button({ icon: "trash-2", hint: "Delete", key: "Delete", run: act.remove }), el("i"), button({ icon: "copy", hint: "Duplicate", key: "Ctrl+D", run: act.duplicate }), button({ icon: "audio-lines", hint: "Separate the sound", key: "Ctrl+Shift+S", run: act.detach }), button({ icon: "type", hint: "Add text", key: "Ctrl+T", run: () => bin!.addText() }), mic,
             el("span", { class: "right" }, toggle({ icon: "fold-horizontal", hint: "Close gaps on the main track", key: "P", name: "magnet" }), toggle({ icon: "magnet", hint: "Snapping", key: "N", name: "snap" }), el("i"), button({ icon: "zoom-out", hint: "Zoom out", key: "Ctrl+-", run: () => view.zoomBy(1 / 1.4) }), zoom, button({ icon: "zoom-in", hint: "Zoom in", key: "Ctrl++", run: () => view.zoomBy(1.4) }), button({ icon: "scan", hint: "Show everything", key: "Shift+Z", run: () => view.fit() }))), lines)
@@ -231,7 +237,10 @@ function editor(project: Project): void {
     if (typeof settings.timelineHeight === "number") height(settings.timelineHeight)
     player = new Player(store, canvas)
     startStage(stage, store, player); stage.append(empty)
-    bin = startBin(left, store, settings, saveSettings, p => { editor(p); saved = null; void save().catch(fail) })
+    bin = startBin(left, store, settings, saveSettings, p => {
+        if (exporting) return toast(t("The video is still being made. Stop it first."), true)
+        editor(p); saved = null; void save().catch(fail)
+    }, finishRecording)
     startInspector(side, store, player, { fonts: () => fonts, freeze: id => void freeze(id), even, projectSettings: () => store.project, setProject: change => store.change({ ...store.project, ...change }, "project") })
     const view = startTimeline(lines, store, player, {
         openTransition: transition, dropSource: (id, at, track) => bin!.place(id, at, track),

@@ -56,7 +56,12 @@ async function read(source: Source, from: number, to: number, rate: number): Pro
     if (!sound || to <= 0) return out
     // It starts a little early: the first sound after a jump is not exact
     for await (const { buffer, timestamp } of sound.buffers(Math.max(0, from / rate - .1), Math.max(0, to / rate) + .05)) {
-        const l = buffer.getChannelData(0), r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l, o = Math.round(timestamp * rate) - from
+        const l = buffer.getChannelData(0), r = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : l, o = Math.round(timestamp * rate) - from, times = buffer.sampleRate / rate
+        if (times !== 1) {
+            // Some AAC files say one rate and hold another
+            for (let j = Math.max(0, -o); j < Math.min(Math.floor(l.length / times), out[0].length - o); j++) { const x = j * times, k = Math.floor(x), f = x - k, m = Math.min(l.length - 1, k + 1); out[0][o + j] = l[k]! * (1 - f) + l[m]! * f; out[1][o + j] = r[k]! * (1 - f) + r[m]! * f }
+            continue
+        }
         const skip = Math.max(0, -o), n = Math.min(l.length, out[0].length - o)
         if (n > skip) { out[0].set(l.subarray(skip, n), o + skip); out[1].set(r.subarray(skip, n), o + skip) }
     }
@@ -98,6 +103,7 @@ async function add(c: Clip, source: Source, first: number, length: number, out: 
     for (let i = a; i < b; i++) {
         if ((i - a) % 64 === 0) { gain = gainAt(c, at(i)); slope = (gainAt(c, at(i + 64)) - gain) / 64 }
         const x = zero + (i - a) * step, n = Math.floor(x), f = x - n, g = gain + slope * ((i - a) % 64)
+        if (n + 1 >= left.length) break
         out[0][i]! += (left[n]! * (1 - f) + left[n + 1]! * f) * g
         out[1][i]! += (right[n]! * (1 - f) + right[n + 1]! * f) * g
     }

@@ -129,7 +129,7 @@ def transcribe(body):
 
 class SmallCopies:
     """Makes light copies of heavy videos for the preview, one after the other, with ffmpeg."""
-    one = threading.Lock()
+    one, state = threading.Lock(), threading.Lock()
     running, closed = None, False
 
     @classmethod
@@ -146,12 +146,14 @@ class SmallCopies:
             half = place.with_suffix(".part")
             size = "scale='if(gt(iw,ih),-2,720)':'if(gt(iw,ih),720,-2)':flags=fast_bilinear,format=yuv420p"
             for coder in (["libx264", "-preset", "ultrafast", "-crf", "24"], ["h264_nvenc", "-preset", "p2", "-cq", "26"], ["libopenh264", "-b:v", "6M"]):
-                if cls.closed:
-                    return None
-                cls.running = subprocess.Popen(["nice", "-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", "file:" + path, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
-                                                "-vf", size, "-c:v", *coder, "-g", "15", "-bf", "0", "-fps_mode", "passthrough", "-f", "mp4", "file:" + str(half)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                good = cls.running.wait() == 0
-                cls.running = None
+                with cls.state:
+                    if cls.closed:
+                        return None
+                    program = cls.running = subprocess.Popen(["nice", "-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-y", "-i", "file:" + path, "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
+                                                          "-vf", size, "-c:v", *coder, "-g", "15", "-bf", "0", "-fps_mode", "passthrough", "-f", "mp4", "file:" + str(half)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                good = program.wait() == 0
+                with cls.state:
+                    cls.running = None
                 if good:
                     os.replace(half, place)
                     return str(place)
@@ -160,16 +162,20 @@ class SmallCopies:
 
     @classmethod
     def stop(cls):
-        cls.closed = True
-        if program := cls.running:
-            program.terminate()
+        with cls.state:
+            cls.closed = True
+            if cls.running:
+                cls.running.terminate()
 
     @staticmethod
     def tidy():
         """Copies that nobody used for 30 days go away."""
         for place in SMALL.glob("*.mp4"):
-            if time.time() - place.stat().st_mtime > 30 * 86400:
-                place.unlink(missing_ok=True)
+            try:
+                if time.time() - place.stat().st_mtime > 30 * 86400:
+                    place.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 class Host:
@@ -392,20 +398,29 @@ class Window(Adw.ApplicationWindow):
         """The page saves first. If it does not answer, the window closes anyway."""
         if self.closing or not self.ready:
             return False
-        self.closing = True
+        self.closing, timer = True, 0
+
+        def leave():
+            nonlocal timer
+            timer = 0
+            self.host.do_recordStop({"keep": True})
+            self.close()
+            return False
 
         def done(view, result):
-            GLib.source_remove(timer)
-            self.host.do_recordStop({"keep": True})
+            nonlocal timer
+            if timer:
+                GLib.source_remove(timer)
+                timer = 0
             try:
                 if view.call_async_javascript_function_finish(result).to_string() == "stay":
                     self.closing = False
                     return
             except GLib.Error:
                 pass
-            self.close()
+            leave()
         self.view.call_async_javascript_function("return await vidiemClose()", -1, None, None, None, None, done)
-        timer = GLib.timeout_add_seconds(6, lambda: self.close() or True)
+        timer = GLib.timeout_add_seconds(6, leave)
         return True
 
     def crashed(self, *_):

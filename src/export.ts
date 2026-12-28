@@ -23,16 +23,16 @@ export class Stopped extends Error { }
 
 export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, progress: (part: number) => void, stop: AbortSignal): Promise<void> {
     const from = o.from ?? 0, to = Math.min(o.to ?? Infinity, projectDuration(p)), frames = Math.max(1, Math.round((to - from) * o.fps)), [w, h] = exportSize(p, o.height)
-    const rate = bitrate(w, h, o.fps, o.quality), pictures = o.only !== "sound"
+    const rate = bitrate(w, h, o.fps, o.quality), pictures = o.only !== "sound", withSound = soundClips(p, from, to).length > 0
+    if (!pictures && !withSound) throw new Error("There is no sound in this part")
     if (pictures && !await canEncodeVideo("avc", { width: w, height: h, bitrate: rate })) throw new Error(`This computer cannot make H.264 video in ${w} × ${h}`)
     const canvas = new OffscreenCanvas(w, h), compositor = new Compositor(canvas), scene = new Scene()
     compositor.resize(w, h)
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target: new StreamTarget(new WritableStream({ write: c => sink.write(c.position, c.data) }), { chunked: true, chunkSize: 4 << 20 }) })
     const video = new CanvasSource(canvas, { codec: "avc", bitrate: rate, keyFrameInterval: 2, latencyMode: "quality", hardwareAcceleration: "no-preference" })
     if (pictures) output.addVideoTrack(video, { frameRate: o.fps })
-    const withSound = soundClips(p, from, to).length > 0, sound = new AudioSampleSource({ codec: "aac", bitrate: 192000 })
+    const sound = new AudioSampleSource({ codec: "aac", bitrate: 192000 })
     if (withSound) output.addAudioTrack(sound)
-    if (!pictures && !withSound) throw new Error("There is no sound in this part")
 
     const time = (n: number): number => from + (n + .001) / o.fps
     // First which frames every clip needs, then each clip is decoded once from front to back

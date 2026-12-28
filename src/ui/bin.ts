@@ -25,7 +25,7 @@ const TEXTS: { name: string; content: string; y: number; style: Partial<TextStyl
 ]
 const CAPTION: Partial<TextStyle> = { size: .055, bold: true, outline: { colour: "#000000", width: .06 }, maxWidth: .84 }
 
-export function startBin(host: HTMLElement, store: Store, settings: Settings, save: () => void, reopen: (p: Project) => void): Bin {
+export function startBin(host: HTMLElement, store: Store, settings: Settings, save: () => void, reopen: (p: Project) => void, beforeReopen: () => Promise<void>): Bin {
     let tab: Tab = "media", busy: AbortController | null = null, status = ""
     const nav = el("nav", { role: "tablist", label: t("Panels") }), body = el("div", { class: "body", role: "tabpanel" })
     host.append(nav, body)
@@ -101,7 +101,7 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
                 if (!answer.ok) throw new Error({ key: t("The OpenRouter key is missing or wrong"), credit: t("There is not enough credit on the OpenRouter account"), limit: t("Too many requests. Try again in a minute."), format: t("This model cannot do captions"), server: t("OpenRouter did not answer: {0}", answer.message) }[answer.reason])
                 cues.push(...makeCues(answer.result, part.from, { maxChars: 42, maxSeconds: 5, duration: part.to - part.from }))
             }
-            if (store.project.id === p.id) putCues(cues)
+            if (!stop.aborted && store.project.id === p.id) putCues(cues)
         } catch (error) { toast((error as Error).message, true) } finally { busy = null; status = ""; draw() }
     }
 
@@ -150,11 +150,13 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
     async function relink(s: Source): Promise<void> {
         const [file] = await call("pick", { kind: s.kind === "audio" ? "audio" : "media", multiple: false })
         if (!file) return
+        await beforeReopen()
         const others = store.project.sources.filter(x => x.id !== s.id && lost.has(x.id)), beside = await call("beside", { path: file.path, names: others.map(x => x.path.split("/").pop()!) })
         let p = store.project
         for (const [old, now] of [[s, file] as const, ...others.map((x, i) => [x, beside[i]] as const)]) {
             if (!now) continue
-            const found = await readSource(now)
+            const found = await readSource(now).catch((error: Error) => { if (old === s) throw error; return null })
+            if (!found) continue
             if (found.kind !== old.kind) { if (old === s) throw new Error(t("This is another kind of file")); continue }
             p = relinkSource(p, old.id, found)
         }
