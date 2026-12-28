@@ -166,26 +166,38 @@ class Host:
 
     def do_writeOpen(self, d):
         path = self.target(d["path"])
-        handle, name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name[:80] + "-", suffix=".part")
+        handle, name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name.encode()[:80].decode(errors="ignore") + "-", suffix=".part")
         number = os.path.basename(name)
         self.writing[number] = (os.fdopen(handle, "wb"), name, path)
         return number
 
     def do_writeClose(self, d):
         out, name, path = self.writing.pop(d["id"])
-        out.close()
-        if d["keep"]:
-            os.chmod(name, 0o644)
-            os.replace(name, path)
-        else:
-            os.unlink(name)
+        try:
+            out.close()
+            if d["keep"]:
+                os.chmod(name, 0o644)
+                os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+    def stop_writing(self):
+        for number in list(self.writing):
+            try:
+                self.do_writeClose({"id": number, "keep": False})
+            except OSError:
+                pass
 
     def do_show(self, d):
         Gtk.FileLauncher.new(Gio.File.new_for_path(str(self.target(d["path"])))).open_containing_folder(self.window, None, None)
 
     def do_projects(self, _d):
-        cards = [read_json(p, None) for p in (DATA / "projects").glob("*.card")]
-        return sorted((c for c in cards if isinstance(c, dict) and self.place(c.get("id")).is_file()), key=lambda c: -c.get("changed", 0))
+        cards = []
+        for place in (DATA / "projects").glob("*.card"):
+            card = read_json(place, None)
+            if isinstance(card, dict) and card.get("id") == place.stem and isinstance(card.get("changed"), (int, float)) and place.with_suffix(".vidiem").is_file():
+                cards.append(card)
+        return sorted(cards, key=lambda c: -c["changed"])
 
     def do_projectLoad(self, d):
         project = json.loads(self.place(d["id"]).read_text(encoding="utf-8"))
@@ -297,6 +309,7 @@ class Window(Adw.ApplicationWindow):
         self.closing = True
 
         def done(view, result):
+            GLib.source_remove(timer)
             try:
                 if view.call_async_javascript_function_finish(result).to_string() == "stay":
                     self.closing = False
@@ -305,11 +318,12 @@ class Window(Adw.ApplicationWindow):
                 pass
             self.close()
         self.view.call_async_javascript_function("return await vidiemClose()", -1, None, None, None, None, done)
-        GLib.timeout_add_seconds(6, lambda: (self.closing and self.close()) and False)
+        timer = GLib.timeout_add_seconds(6, lambda: self.close() or True)
         return True
 
     def crashed(self, *_):
         self.ready = False
+        self.host.stop_writing()
         self.view.load_uri("vidiem://app/index.html")
 
     # Questions from the page
@@ -327,7 +341,15 @@ class Window(Adw.ApplicationWindow):
             elif name == "saveAs":
                 self.save_as(data, answer)
             elif name == "transcribe":
-                threading.Thread(target=lambda: GLib.idle_add(answer, transcribe(data["body"])), daemon=True).start()
+                body = data["body"]
+
+                def work():
+                    try:
+                        found = transcribe(body)
+                    except Exception as error:  # the page waits for an answer in any case
+                        found = {"status": 0, "body": {"error": {"message": str(error)}}}
+                    GLib.idle_add(answer, found)
+                threading.Thread(target=work, daemon=True).start()
             elif re.fullmatch(r"[a-zA-Z]+", name) and hasattr(self.host, "do_" + name):
                 answer(getattr(self.host, "do_" + name)(data))
             else:

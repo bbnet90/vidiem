@@ -4,8 +4,9 @@ import * as edit from "./edit"
 import { exportSize, exportVideo, Stopped, type ExportOptions } from "./export"
 import { call, onHost, writePart, type PickedFile, type Settings } from "./host"
 import { getLanguage, missing, setLanguage, t } from "./i18n"
-import { closeAll, localFiles, readSource } from "./media"
+import { closeAll, FrameReader, localFiles, readSource } from "./media"
 import { Player } from "./player"
+import { frameTime } from "./scene"
 import { Store } from "./store"
 import { clipEnd, MIN_CLIP, round, type Id, type Project } from "./types"
 import { startBin, TRANSITIONS, type Bin } from "./ui/bin"
@@ -21,7 +22,7 @@ const saveSettings = (): void => void call("settingsSave", settings).catch(() =>
 const fail = (error: unknown): void => toast((error as Error).message || String(error), true)
 
 // Saving: a moment after every change, and before closing
-let saved: Project | null = null, timer = 0
+let saved: Project | null = null, timer = 0, saving: Promise<void> | null = null
 function smallPicture(): string {
     if (!player?.canvas.width) return ""
     const c = document.createElement("canvas"), f = 240 / player.canvas.width
@@ -31,10 +32,11 @@ function smallPicture(): string {
 }
 async function save(): Promise<void> {
     clearTimeout(timer)
+    while (saving) await saving.catch(() => undefined) // one after the other, so that an older state never lands last
     const p = store.project
     if (!editing || p === saved || (!p.sources.length && !store.duration)) return
-    await call("projectSave", { project: p, duration: store.duration, picture: smallPicture() })
-    saved = p
+    saving = call("projectSave", { project: p, duration: store.duration, picture: smallPicture() }).then(() => { saved = p })
+    try { await saving } finally { saving = null }
 }
 
 function dialog(title: string, ...content: (Node | null)[]): HTMLDialogElement {
@@ -79,15 +81,18 @@ const act = {
 async function freeze(id: Id): Promise<void> {
     const found = findClip(store.project, id), source = found && store.project.sources.find(s => s.id === found.clip.source)
     if (!found || source?.kind !== "video") return
-    const at = store.time, reader = new (await import("./media")).FrameReader(source)
+    const project = store.project.id, at = Math.max(found.clip.start, Math.min(store.time, clipEnd(found.clip))), reader = new FrameReader(source)
     try {
-        await reader.still(found.clip.in + (at - found.clip.start) * found.clip.speed)
-        const image = reader.image!, [w, h] = "displayWidth" in image ? [image.displayWidth, image.displayHeight] : [image.width, image.height]
+        await reader.still(frameTime(found.clip, source, at))
+        const image = reader.image
+        if (!image) throw new Error("No picture")
+        const [w, h] = "displayWidth" in image ? [image.displayWidth, image.displayHeight] : [image.width, image.height]
         const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d")!.drawImage(image as CanvasImageSource, 0, 0)
         const blob = await new Promise<Blob>((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("No picture")), "image/jpeg", .95))
         const file = await call("keepPicture", { project: store.project.id, data: btoaBytes(new Uint8Array(await blob.arrayBuffer())) })
         const photo = await readSource(file)
         photo.name = t("Still of {0}", source.name)
+        if (store.project.id !== project || !findClip(store.project, id)) return
         let p = addSource(store.project, photo)
         if (at > found.clip.start + MIN_CLIP && at < clipEnd(found.clip) - MIN_CLIP) p = splitClips(p, [id], at)
         const { id: _new, ...look } = found.clip, still = { ...look, ...defaultClip("image", photo), duration: 2, transform: found.clip.transform, fit: found.clip.fit, ...(found.clip.crop ? { crop: found.clip.crop } : {}), ...(found.clip.colour ? { colour: found.clip.colour } : {}), ...(found.clip.filter ? { filter: found.clip.filter } : {}) }
@@ -109,13 +114,13 @@ function askExport(): void {
 }
 export async function doExport(o: ExportOptions): Promise<void> {
     if (exporting) return
+    const stop = exporting = new AbortController()
     let id = ""
     try {
         const path = await call("saveAs", { name: store.project.name || "vidiem", kind: "mp4" })
         if (!path) return
         id = await call("writeOpen", { path })
-        exporting = new AbortController()
-        const bar = el("progress", { max: "1", value: "0", label: t("Progress") }), words = el("p", { role: "status" }, t("Preparing…")), began = performance.now(), stop = exporting
+        const bar = el("progress", { max: "1", value: "0", label: t("Progress") }), words = el("p", { role: "status" }, t("Preparing…")), began = performance.now()
         const d = dialog(t("Export video"), bar, words, el("div", { class: "row" }, button({ text: "Stop", class: "quiet", run: () => stop.abort() })))
         d.addEventListener("cancel", e => e.preventDefault())
         try {
@@ -127,7 +132,7 @@ export async function doExport(o: ExportOptions): Promise<void> {
             await call("writeClose", { id, keep: true }); id = ""
         } finally { d.close() }
         const done = dialog(t("Your video is ready"), el("p", {}, path), el("p", {}, t("Made in {0}", clock((performance.now() - began) / 1000))), el("div", { class: "row" }, button({ icon: "folder-open", text: "Show in folder", run: () => void call("show", { path }).catch(fail) }), button({ text: "Close", class: "main", run: () => done.close() })))
-    } catch (error) { if (error instanceof Stopped || exporting?.signal.aborted) toast(t("Export stopped")); else fail(error) } finally {
+    } catch (error) { if (error instanceof Stopped || stop.signal.aborted) toast(t("Export stopped")); else fail(error) } finally {
         if (id) await call("writeClose", { id, keep: false }).catch(() => undefined)
         exporting = null
     }
@@ -147,7 +152,7 @@ function transition(id: Id): void {
 }
 
 function editor(project: Project): void {
-    editing = false; closeAll(); store.clear()
+    editing = false; player?.dispose(); closeAll(); store.clear()
     const stage = el("div", { class: "stage" }), canvas = el("canvas"), lines = el("section", { class: "lines", label: t("Timeline") }), side = el("aside", { class: "inspector", label: t("Settings of the chosen clip") }), left = el("aside", { class: "bin", label: t("Things to add") })
     const name = el("input", { type: "text", label: t("Project name"), maxlength: "80", on: { change: () => store.change({ ...store.project, name: name.value.trim() || t("Untitled") }), keydown: (e: KeyboardEvent) => { if (e.key === "Enter") name.blur() } } })
     const undo = button({ icon: "undo-2", hint: "Undo", key: "Ctrl+Z", run: () => store.undo() }), redo = button({ icon: "redo-2", hint: "Redo", key: "Ctrl+Shift+Z", run: () => store.redo() })
@@ -164,7 +169,7 @@ function editor(project: Project): void {
     divider.addEventListener("keydown", e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.stopPropagation(); height(lines.offsetHeight + (e.key === "ArrowUp" ? 20 : -20)) } })
     const zoom = el("input", { type: "range", min: "0", max: "100", label: t("Zoom of the timeline"), style: { width: "110px" }, on: { input: () => view.zoomBy(2 * Math.pow(1000, +zoom.value / 100) / store.zoom, store.time) } })
     root.append(
-        el("header", { class: "top" }, el("span", { class: "brand" }, "ViDiem"), button({ icon: "house", hint: "All projects", run: () => void home() }), undo, redo, name, button({ icon: "keyboard", hint: "Shortcuts", run: showShortcuts }), button({ text: getLanguage() === "tr" ? "English" : "Türkçe", hint: "Change the language", run: () => { settings.language = getLanguage() === "tr" ? "en" : "tr"; setLanguage(settings.language); saveSettings(); void save().then(() => editor(store.project)) } }), button({ icon: "upload", text: "Export", hint: "Export", key: "Ctrl+E", class: "main", run: askExport })),
+        el("header", { class: "top" }, el("span", { class: "brand" }, "ViDiem"), button({ icon: "house", hint: "All projects", run: () => void home() }), undo, redo, name, button({ icon: "keyboard", hint: "Shortcuts", run: showShortcuts }), button({ text: getLanguage() === "tr" ? "English" : "Türkçe", hint: "Change the language", run: () => { if (exporting) return; player?.pause(); settings.language = getLanguage() === "tr" ? "en" : "tr"; setLanguage(settings.language); saveSettings(); void save().then(() => editor(store.project), fail) } }), button({ icon: "upload", text: "Export", hint: "Export", key: "Ctrl+E", class: "main", run: askExport })),
         left, el("section", { class: "player", label: t("Player") }, stage, el("div", { class: "transport" }, time, button({ icon: "step-back", hint: "One frame back", key: "←", run: () => act.step(-1) }), play, button({ icon: "step-forward", hint: "One frame forward", key: "→", run: () => act.step(1) }), el("span", { class: "right" }, button({ icon: "maximize", hint: "Full screen", key: "F", run: () => void full() })))), side, divider,
         el("div", { class: "tools", role: "toolbar", label: t("Editing tools") }, toggle({ icon: "slice", hint: "Blade", key: "B", name: "blade" }), button({ icon: "scissors", hint: "Split at the playhead", key: "Ctrl+B", run: act.split }), button({ icon: "arrow-left-to-line", hint: "Cut off the left side", key: "Q", run: () => act.trim("start") }), button({ icon: "arrow-right-to-line", hint: "Cut off the right side", key: "W", run: () => act.trim("end") }), button({ icon: "trash-2", hint: "Delete", key: "Delete", run: act.remove }), el("i"), button({ icon: "copy", hint: "Duplicate", key: "Ctrl+D", run: act.duplicate }), button({ icon: "audio-lines", hint: "Separate the sound", key: "Ctrl+Shift+S", run: act.detach }), button({ icon: "type", hint: "Add text", key: "Ctrl+T", run: () => bin!.addText() }),
             el("span", { class: "right" }, toggle({ icon: "fold-horizontal", hint: "Close gaps on the main track", key: "P", name: "magnet" }), toggle({ icon: "magnet", hint: "Snapping", key: "N", name: "snap" }), el("i"), button({ icon: "zoom-out", hint: "Zoom out", key: "Ctrl+-", run: () => view.zoomBy(1 / 1.4) }), zoom, button({ icon: "zoom-in", hint: "Zoom in", key: "Ctrl++", run: () => view.zoomBy(1.4) }), button({ icon: "scan", hint: "Show everything", key: "Shift+Z", run: () => view.fit() }))), lines)
@@ -194,8 +199,8 @@ let timeline: ReturnType<typeof startTimeline> | null = null, fonts: string[] = 
 async function home(): Promise<void> {
     if (exporting) return
     player?.pause()
-    try { await save() } catch (error) { fail(error) }
-    editing = false; closeAll(); store.clear(); player = null; bin = null; timeline = null
+    try { await save() } catch (error) { return fail(error) } // stay: the work is still only here
+    editing = false; player?.dispose(); closeAll(); store.clear(); player = null; bin = null; timeline = null
     const cards = await call("projects", null).catch(() => [])
     app.replaceChildren(el("div", { class: "start" }, el("h1", {}, "ViDiem"), el("p", {}, t("Cut videos on your own computer. No account, no upload.")), button({ icon: "plus", text: "New project", class: "main", run: () => editor(newProject(t("Untitled"))) }),
         el("div", { class: "cards" }, ...cards.map(c => el("div", { class: "card" }, el("button", { type: "button", on: { click: () => void call("projectLoad", { id: c.id }).then(p => editor(checkProject(p))).catch(fail) } }, c.picture.startsWith("data:image/jpeg;") ? el("img", { src: c.picture, alt: "" }) : el("span", { class: "none" }), el("strong", {}, c.name), el("small", {}, `${clock(c.duration)} · ${new Date(c.changed).toLocaleDateString(getLanguage())}`)),
@@ -223,7 +228,7 @@ addEventListener("keydown", e => {
     if (f[key]) run(f[key])
 })
 onHost<PickedFile[]>("drop", files => { if (!editing) editor(newProject(t("Untitled"))); void bin!.add(files, true) })
-Object.assign(window, { vidiemClose: async () => { if (exporting) { toast(t("The video is still being made. Stop it first."), true); return "stay" } await save(); return "ok" } })
+Object.assign(window, { vidiemClose: async () => { if (exporting) { toast(t("The video is still being made. Stop it first."), true); return "stay" } try { await save(); return "ok" } catch (error) { fail(error); return "stay" } } })
 
 async function start(): Promise<void> {
     settings = await call("settings", null).catch(() => ({}))

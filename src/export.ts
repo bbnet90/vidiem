@@ -45,7 +45,9 @@ export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, prog
         wish.times.push(frameTime(clip, source, time(n))); wishes.set(clip.id, wish)
     }
     const readers = new Map<Id, { reader: FrameReader; steps: AsyncGenerator<void, void, unknown>; left: number }>()
-    const checkStop = (): void => { if (stop.aborted) throw new Stopped("Stopped") }
+    const inner = new AbortController(), onStop = (): void => inner.abort()
+    stop.addEventListener("abort", onStop); if (stop.aborted) onStop()
+    const checkStop = (): void => { if (inner.signal.aborted) throw new Stopped("Stopped") }
     try {
         await output.start()
         const addSound = async (): Promise<void> => {
@@ -58,7 +60,7 @@ export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, prog
                     const n = Math.min(PACKET, left.length - i), data = new Float32Array(n * 2)
                     data.set(left.subarray(i, i + n)); data.set(right.subarray(i, i + n), n)
                     const sample = new AudioSample({ data, format: "f32-planar", numberOfChannels: 2, sampleRate: RATE, timestamp: at - from + i / RATE })
-                    await sound.add(sample); sample.close()
+                    try { await sound.add(sample) } finally { sample.close() }
                 }
             }
             sound.close()
@@ -84,12 +86,13 @@ export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, prog
             video.close()
         }
         const both = [addPictures(), ...(withSound ? [addSound()] : [])]
-        try { await Promise.all(both) } catch (error) { await Promise.allSettled(both); throw error }
+        try { await Promise.all(both) } catch (error) { inner.abort(); await Promise.allSettled(both); throw error }
         await output.finalize()
     } catch (error) {
         if (output.state !== "finalized") await output.cancel().catch(() => undefined)
         throw error
     } finally {
+        stop.removeEventListener("abort", onStop)
         for (const r of readers.values()) { await r.steps.return().catch(() => undefined); r.reader.dispose() }
         compositor.dispose()
     }

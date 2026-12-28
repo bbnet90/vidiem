@@ -14,7 +14,7 @@ export function pairsAt(p: Project, time: number): { clip: Clip; next?: Clip; pr
         if (track.kind === "audio" || track.hidden) continue
         for (let i = 0; i < track.clips.length; i++) {
             const c = track.clips[i]!, next = track.clips[i + 1]
-            const half = next?.transition && Math.abs(next.start - clipEnd(c)) < 1e-3 ? next.transition.duration / 2 : 0
+            const half = next?.transition && Math.abs(next.start - clipEnd(c)) < 1e-3 ? Math.min(next.transition.duration, c.duration, next.duration) / 2 : 0
             if (half && next && time >= next.start - half && time < next.start + half) { out.push({ clip: c, next, progress: (time - next.start + half) / (half * 2) }); break }
             if (time >= c.start && time < clipEnd(c)) { out.push({ clip: c, progress: 0 }); break }
         }

@@ -20,6 +20,7 @@ export class Player {
     #run = 0
     #sounds: AudioBufferSourceNode[] = []
     #wanted = false
+    #gone = false
     /** Frames drawn, and frames that came too late, since playing started. */
     drawn = 0
     late = 0
@@ -38,7 +39,8 @@ export class Player {
         const canvas = this.canvas.cloneNode() as HTMLCanvasElement
         canvas.width = w; canvas.height = h
         this.#compositor.dispose(); this.canvas.replaceWith(canvas); this.canvas = canvas
-        this.#compositor = this.#start(); this.refresh()
+        this.#compositor = this.#start()
+        if (this.#store.playing) this.drawNow(this.#store.time); else this.refresh()
     }
     #start(): Compositor { const c = new Compositor(this.canvas); c.resize(this.canvas.width, this.canvas.height); return c }
     #reader(c: Clip): FrameReader | null {
@@ -74,7 +76,7 @@ export class Player {
     #draw(): void {
         if (this.#wanted) return
         this.#wanted = true
-        requestAnimationFrame(() => { this.#wanted = false; if (!this.#store.playing) this.drawNow(this.#moment) })
+        requestAnimationFrame(() => { this.#wanted = false; if (!this.#store.playing && !this.#gone) this.drawNow(this.#moment) })
     }
     drawNow(time: number): void {
         const p = this.#store.project
@@ -86,9 +88,16 @@ export class Player {
         if (s.playing || !s.duration) return
         if (s.time >= s.duration - .02) s.seek(0)
         this.#audio ??= new AudioContext({ sampleRate: RATE, latencyHint: "interactive" })
+        const run = this.#run
         s.playing = true; s.emit("playing")
         await Promise.race([this.#audio.resume(), new Promise(r => setTimeout(r, 300))])
-        if (s.playing) this.#restart()
+        if (s.playing && run === this.#run) this.#restart()
+    }
+    dispose(): void {
+        this.#stopAll(); this.#gone = true; this.#store.playing = false
+        for (const r of this.#readers.values()) r.reader.dispose()
+        this.#readers.clear(); this.#compositor.dispose()
+        void this.#audio?.close().catch(() => undefined); this.#audio = null
     }
     pause(): void {
         const s = this.#store
@@ -117,6 +126,7 @@ export class Player {
             if (!r.playing) { r.playing = true; void reader.play(at).catch(() => undefined) }
             if (time >= c.start - before) ready = reader.advance(at) && ready
         }
+        for (const [id, r] of this.#readers) if (r.playing && !near.has(id)) { r.reader.stop(); r.playing = false }
         this.#trim(near)
         return ready
     }
@@ -126,10 +136,13 @@ export class Player {
         this.drawn = this.late = 0
         // The clock of the sound card leads. Without a sound card the clock of the computer does.
         const lead = .12, zero = audio.currentTime + lead
-        const elapsed = (): number => audio.state === "running" ? audio.currentTime - zero : (performance.now() - began) / 1000 - lead
+        const sounding = (): boolean => audio.state === "running", silent = !sounding()
+        const elapsed = (): number => sounding() ? audio.currentTime - zero : (performance.now() - began) / 1000 - lead
         void this.#feed(run, s.project, from, zero)
         const tick = (): void => {
             if (run !== this.#run) return
+            // The sound card woke up late: start again from here, on its clock
+            if (silent && sounding()) { s.time = Math.min(s.duration, from + Math.max(0, (performance.now() - began) / 1000 - lead)); this.#restart(); return }
             const time = from + Math.max(0, elapsed())
             if (time >= s.duration) { this.#stopAll(); s.playing = false; s.time = s.duration; s.emit("time"); s.emit("playing"); this.refresh(); return }
             if (!this.#prepare(s.project, time)) this.late++

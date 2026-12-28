@@ -102,15 +102,16 @@ export class FrameReader {
     constructor(source: Source) { this.#source = source }
 
     #show(sample: VideoSample): void {
-        if (this.image instanceof VideoFrame) this.image.close()
-        if (sample.rotation) {
-            // A turned phone video: the drawing code expects it the right way up
-            const c = this.#canvas ??= new OffscreenCanvas(sample.displayWidth, sample.displayHeight)
-            sample.draw(c.getContext("2d")!, 0, 0, c.width, c.height)
-            this.image = c
-        } else this.image = sample.toVideoFrame()
-        this.shown = sample.timestamp; this.version++
-        sample.close()
+        try {
+            let next: FrameImage
+            if (sample.rotation) {
+                // A turned phone video: the drawing code expects it the right way up
+                next = this.#canvas ??= new OffscreenCanvas(sample.displayWidth, sample.displayHeight)
+                sample.draw(next.getContext("2d")!, 0, 0, next.width, next.height)
+            } else next = sample.toVideoFrame()
+            if (this.image instanceof VideoFrame) this.image.close()
+            this.image = next; this.shown = sample.timestamp; this.version++
+        } finally { sample.close() }
     }
     /** A single frame. Resolves when this frame or a newer wish is shown. */
     async still(time: number): Promise<void> {
@@ -120,12 +121,17 @@ export class FrameReader {
         this.#busy = true
         try {
             const file = await open(this.#source)
-            if (file.picture) { if (this.image !== file.picture) { this.image = file.picture; this.version++; this.onFrame() } return }
+            if (this.#wish === null) return
+            if (file.picture) { this.#wish = null; if (this.image !== file.picture) { this.image = file.picture; this.version++; this.onFrame() } return }
             while (this.#wish !== null && file.frames) {
                 const at: number = this.#wish
                 this.#wish = null
+                const run = this.#run
                 const sample = await file.frames.getSample(Math.max(at, await file.video!.getFirstTimestamp()))
-                if (sample) { if (sample.timestamp !== this.shown) { this.#show(sample); this.onFrame() } else sample.close() }
+                if (!sample) continue
+                // A newer wish may already wait: this frame is still shown, so that dragging the playhead moves the picture
+                if (sample.timestamp === this.shown || (run !== this.#run && this.#wish === null)) { sample.close(); continue }
+                this.#show(sample); this.onFrame()
             }
         } finally { this.#busy = false }
     }
@@ -133,10 +139,11 @@ export class FrameReader {
     async play(from: number): Promise<void> {
         this.stop()
         const run = this.#run
+        this.#ended = false
         const file = await open(this.#source)
+        if (run !== this.#run) return
         if (file.picture) return void this.still(0)
         if (!file.frames) return
-        this.#ended = false
         try {
             for await (const sample of file.frames.samples(from)) {
                 if (run !== this.#run) { sample.close(); return }
@@ -153,7 +160,7 @@ export class FrameReader {
         if (next) this.#show(next)
         return this.#ended || this.#queue.length > 0 || this.image === null
     }
-    stop(): void { this.#run++; for (const s of this.#queue) s.close(); this.#queue = [] }
+    stop(): void { this.#run++; this.#wish = null; for (const s of this.#queue) s.close(); this.#queue = [] }
     /** Every frame in order, for the export. */
     async *all(times: number[]): AsyncGenerator<void, void, unknown> {
         this.stop()
@@ -165,7 +172,7 @@ export class FrameReader {
             yield
         }
     }
-    dispose(): void { this.stop(); this.#wish = null; if (this.image instanceof VideoFrame) this.image.close(); this.image = null }
+    dispose(): void { this.stop(); if (this.image instanceof VideoFrame) this.image.close(); this.image = null }
 }
 
 // Loudest values for drawing a sound, 50 a second, 0 to 1

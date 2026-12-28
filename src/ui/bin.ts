@@ -34,8 +34,8 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
 
     async function add(files: PickedFile[], toTimeline = false): Promise<void> {
         for (const file of files) {
-            if (/\.(srt|vtt)$/i.test(file.name)) { await subtitles(file); continue }
             try {
+                if (/\.(srt|vtt)$/i.test(file.name)) { await subtitles(file); continue }
                 const known = store.project.sources.find(s => s.path === file.path), source = known ?? await readSource(file)
                 if (!known) store.change(addSource(store.project, source), "import")
                 if (toTimeline) place(source.id, store.duration, null)
@@ -48,9 +48,9 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
         if (!source) return
         // The first video decides the size of the picture
         let p = store.project
-        if (source.kind !== "audio" && !p.tracks.some(k => k.clips.some(c => c.kind !== "audio"))) {
+        if (source.kind === "video" && source.width > 0 && source.height > 0 && !p.tracks.some(k => k.clips.some(c => c.kind !== "audio"))) {
             const f = 1080 / Math.min(source.width, source.height), even = (n: number): number => Math.round(n * f / 2) * 2
-            if (source.kind === "video") p = { ...p, width: even(source.width), height: even(source.height), fps: source.fps > 45 ? 60 : source.fps > 0 && source.fps < 24.5 ? 24 : source.fps === 25 ? 25 : 30 }
+            p = { ...p, width: even(source.width), height: even(source.height), fps: source.fps > 45 ? 60 : source.fps > 0 && source.fps < 24.5 ? 24 : source.fps === 25 ? 25 : 30 }
         }
         const clip = defaultClip(source.kind, source)
         store.change(addClip(p, clip, { at, ...(track ? { track } : {}), magnet: store.magnet }))
@@ -73,6 +73,7 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
     async function subtitles(file: PickedFile): Promise<void> { putCues(parseSubtitles(await call("readText", { path: file.path }))); show("captions") }
 
     async function listen(): Promise<void> {
+        if (busy) return
         const p = store.project, end = store.duration
         if (!soundClips(p, 0, end).length) return toast(t("There is no sound on the timeline yet"), true)
         busy = new AbortController()
@@ -91,6 +92,7 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
                 tell(t("Listening… {0} of {1}", n + 1, parts.length))
                 const sound = toBase64(wavFile(samples.subarray(Math.round(part.from * rate), Math.round(part.to * rate)), rate))
                 let reply = await call("transcribe", { body: requestBody(sound, model, settings.captionLanguage || null) }), answer = readAnswer(reply.status, reply.body)
+                if (stop.aborted) return
                 if (!answer.ok && answer.reason === "format") {
                     const { response_format: _a, timestamp_granularities: _b, ...plain } = requestBody(sound, model, settings.captionLanguage || null)
                     reply = await call("transcribe", { body: plain }); answer = readAnswer(reply.status, reply.body)
@@ -99,7 +101,7 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
                 if (!answer.ok) throw new Error({ key: t("The OpenRouter key is missing or wrong"), credit: t("There is not enough credit on the OpenRouter account"), limit: t("Too many requests. Try again in a minute."), format: t("This model cannot do captions"), server: t("OpenRouter did not answer: {0}", answer.message) }[answer.reason])
                 cues.push(...makeCues(answer.result, part.from, { maxChars: 42, maxSeconds: 5, duration: part.to - part.from }))
             }
-            putCues(cues)
+            if (store.project.id === p.id) putCues(cues)
         } catch (error) { toast((error as Error).message, true) } finally { busy = null; status = ""; draw() }
     }
 
@@ -163,7 +165,7 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
             el("label", { class: "field" }, el("span", {}, t("Spoken language")), choose("captionLanguage", LANGUAGES.map(([v, n]) => [v, v ? n : t(n)]))),
             el("label", { class: "field" }, el("span", {}, t("Model")), choose("captionModel", MODELS.map(m => [m, m]))),
             button({ icon: "key-round", text: "OpenRouter key", class: "quiet wide", run: () => void askKey() }),
-            el("h3", {}, t("Caption files")), button({ icon: "file-up", text: "Open an SRT file", class: "quiet wide", run: () => void call("pick", { kind: "subtitles", multiple: false }).then(f => f[0] && subtitles(f[0])) }),
+            el("h3", {}, t("Caption files")), button({ icon: "file-up", text: "Open an SRT file", class: "quiet wide", run: () => void call("pick", { kind: "subtitles", multiple: false }).then(f => f[0] && subtitles(f[0])).catch((x: Error) => toast(x.message, true)) }),
             list.length ? button({ icon: "file-down", text: "Save as SRT", class: "quiet wide", run: () => void saveSrt() }) : null, cueList]
     }
     async function saveSrt(): Promise<void> {
@@ -173,7 +175,7 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
             await call("writeText", { path, text: toSRT(captionClips().map(c => ({ start: c.start, end: c.start + c.duration, text: c.text!.content }))) }); toast(t("Saved"))
         } catch (error) { toast((error as Error).message, true) }
     }
-    const begin = async (): Promise<void> => { if (await call("keyState", null) || await askKey()) await listen() }
+    const begin = async (): Promise<void> => { if (!busy && (await call("keyState", null) || await askKey())) await listen() }
     async function askKey(): Promise<boolean> {
         const has = await call("keyState", null), input = el("input", { type: "password", autocomplete: "off", spellcheck: "false", placeholder: has ? "••••••••" : "sk-or-…" })
         return new Promise(done => {
@@ -197,7 +199,13 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
         if (store.project.sources !== sources || same !== cues) {
             const other = store.project.sources !== sources
             sources = store.project.sources; cues = same
-            if (other) void call("look", { paths: sources.map(s => s.path) }).then(found => { const before = lost.size; lost.clear(); found.forEach((f, i) => { if (!f && sources[i]) lost.add(sources[i].id) }); if (lost.size !== before) { draw(); if (lost.size > before) toast(t("{0} files are not where they were", lost.size), true) } }, () => undefined)
+            const asked = sources
+            if (other) void call("look", { paths: asked.map(s => s.path) }).then(found => {
+                if (asked !== sources) return
+                const before = [...lost].join(), many = lost.size
+                lost.clear(); found.forEach((f, i) => { if (!f && asked[i]) lost.add(asked[i].id) })
+                if ([...lost].join() !== before) { draw(); if (lost.size > many) toast(t("{0} files are not where they were", lost.size), true) }
+            }, () => undefined)
             if (tab === "captions" || other) draw()
         } else if (tab === "captions" && cueList) for (const b of cueList.querySelectorAll("textarea")) { const c = findClip(store.project, b.dataset.id!)?.clip; if (c && document.activeElement !== b) b.value = c.text!.content }
     })

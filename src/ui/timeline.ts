@@ -975,8 +975,9 @@ export function startTimeline(
                 row.hintEl.style.display = projectEmpty ? "flex" : "none"
             }
 
-            headsEl.append(row.headEl)
-            tracksEl.append(row.laneEl)
+            const n = nextRows.length
+            if (headsEl.children[n] !== row.headEl) headsEl.insertBefore(row.headEl, headsEl.children[n] ?? null)
+            if (tracksEl.children[n] !== row.laneEl) tracksEl.insertBefore(row.laneEl, tracksEl.children[n] ?? null)
             nextById.set(track.id, row)
             nextRows.push(row)
             top += height
@@ -1596,7 +1597,10 @@ export function startTimeline(
         const drag = activeDrag
         activeDrag = null
         stopAutoScroll()
-        if (drag.kind === "ruler" && drag.raf) cancelAnimationFrame(drag.raf)
+        if (drag.kind === "ruler") {
+            if (drag.raf) cancelAnimationFrame(drag.raf)
+            if (drag.pendingTime !== null) player.jump(drag.pendingTime)
+        }
         clearDragVisuals()
 
         if (drag.kind === "move") {
@@ -1745,7 +1749,6 @@ export function startTimeline(
         } catch {
             // Pointer capture may fail for synthetic events.
         }
-        updateTrimDrag(activeDrag, e.altKey)
     }
 
     const startFadeDrag = (e: PointerEvent, view: ClipView, edge: "in" | "out"): void => {
@@ -1767,7 +1770,6 @@ export function startTimeline(
         } catch {
             // Pointer capture may fail for synthetic events.
         }
-        updateFadeDrag(activeDrag)
     }
 
     const startMarquee = (e: PointerEvent): void => {
