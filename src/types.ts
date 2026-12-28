@@ -28,6 +28,8 @@ export interface Colour {
     highlights: number; shadows: number; sharpen: number; blur: number; vignette: number; grain: number
 }
 export interface ChromaKey { colour: string; tolerance: number; softness: number } // #rrggbb, 0-1, 0-1
+/** A part of the clip's visible picture with its own colours, on top of those of the clip. Places and sizes are 0-1 of that picture; x and y are the middle. */
+export interface Area { id: Id; shape: "ellipse" | "rectangle"; x: number; y: number; width: number; height: number; feather: number; outside?: boolean; colour: Partial<Colour>; filter?: { id: string; strength: number } }
 export type Blend = "normal" | "screen" | "multiply" | "overlay" | "add" | "darken" | "lighten"
 export type AnimationName = "fade" | "slide-left" | "slide-right" | "slide-up" | "slide-down" | "zoom-in" | "zoom-out" | "spin" | "pop" | "typewriter" | "blur"
 export interface Animation { name: AnimationName; duration: number }
@@ -81,6 +83,7 @@ export interface Clip {
     colour?: Partial<Colour>
     filter?: { id: string; strength: number }
     chroma?: ChromaKey
+    areas?: Area[]
     animIn?: Animation
     animOut?: Animation
     transition?: Transition

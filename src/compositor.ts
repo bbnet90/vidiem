@@ -296,6 +296,29 @@ void main() {
 }
 `
 
+// One area: the changed picture inside the shape, the picture before it outside
+const FS_AREA = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uBase;
+uniform sampler2D uTop;
+uniform mat3 uInverse;
+uniform vec2 uResolution;
+uniform vec4 uPlace;
+uniform float uFeather;
+uniform int uRectangle;
+uniform int uOutside;
+out vec4 fragColor;
+void main() {
+    vec2 q = (uInverse * vec3(vUv.x * uResolution.x, (1.0 - vUv.y) * uResolution.y, 1.0)).xy + 0.5;
+    vec2 d = abs(q - uPlace.xy) / uPlace.zw;
+    float far = uRectangle == 1 ? max(d.x, d.y) : length(d);
+    float mask = 1.0 - smoothstep(1.0 - max(uFeather, 0.01), 1.0, far);
+    if (uOutside == 1) mask = 1.0 - mask;
+    fragColor = mix(texture(uBase, vUv), texture(uTop, vUv), mask);
+}
+`
+
 const FS_BLEND = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -802,6 +825,7 @@ export class Compositor {
     private progBlur!: ProgramInfo
     private progSharpen!: ProgramInfo
     private progBlend!: ProgramInfo
+    private progArea!: ProgramInfo
     private progTransition!: ProgramInfo
 
     private readonly onContextLost = (e: Event): void => {
@@ -858,6 +882,7 @@ export class Compositor {
         ])
         this.progBlur = linkProgram(gl, VS_QUAD, FS_BLUR, ["uTex", "uDir"])
         this.progSharpen = linkProgram(gl, VS_QUAD, FS_SHARPEN, ["uTex", "uBlur", "uAmount", "uOpacity"])
+        this.progArea = linkProgram(gl, VS_QUAD, FS_AREA, ["uBase", "uTop", "uInverse", "uResolution", "uPlace", "uFeather", "uRectangle", "uOutside"])
         this.progBlend = linkProgram(gl, VS_QUAD, FS_BLEND, ["uBase", "uTop", "uMode"])
         this.progTransition = linkProgram(gl, VS_QUAD, FS_TRANSITION, [
             "uFrom", "uTo", "uMode", "uProgress", "uAspect", "uTime",
@@ -923,6 +948,7 @@ export class Compositor {
             gl.deleteProgram(this.progFast.program)
             gl.deleteProgram(this.progBlit.program)
             gl.deleteProgram(this.progGrade.program)
+            gl.deleteProgram(this.progArea.program)
             gl.deleteProgram(this.progBlur.program)
             gl.deleteProgram(this.progSharpen.program)
             gl.deleteProgram(this.progBlend.program)
@@ -1104,7 +1130,7 @@ export class Compositor {
             this.drawBlurBack(tex, layer, crop, grade, anim.opacity, target, time)
         }
 
-        const needsFilter = grade.blur > 1e-4 || grade.sharpen > 1e-4
+        const needsFilter = grade.blur > 1e-4 || grade.sharpen > 1e-4 || Boolean(layer.clip.areas?.length)
         if (!needsFilter && !grade.hasColour && !grade.hasChroma && !hasAnim && !layer.clip.blurBack) {
             this.bindTarget(target)
             this.drawFast(tex, layer, crop, anim, anim.opacity)
@@ -1152,31 +1178,86 @@ export class Compositor {
         }
 
         if (grade.sharpen > 1e-4) {
-            const layerB = this.getFbo("layerB", this.width, this.height)
-            const layerC = this.getFbo("layerC", this.width, this.height)
-            this.runBlurCopy(current, layerB, layerC, Math.max(0.75, this.height * 0.0022))
-            this.bindTarget(layerB)
-            gl.disable(gl.BLEND)
-            gl.useProgram(this.progSharpen.program)
-            gl.bindVertexArray(this.quadVao)
-            gl.activeTexture(gl.TEXTURE0)
-            gl.bindTexture(gl.TEXTURE_2D, current.tex)
-            gl.uniform1i(this.progSharpen.uniforms.uTex, 0)
-            gl.activeTexture(gl.TEXTURE1)
-            gl.bindTexture(gl.TEXTURE_2D, layerC.tex)
-            gl.uniform1i(this.progSharpen.uniforms.uBlur, 1)
-            gl.uniform1f(this.progSharpen.uniforms.uAmount, grade.sharpen * 2.2)
-            gl.uniform1f(this.progSharpen.uniforms.uOpacity, anim.opacity)
-            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
-            current = layerB
-        } else if (anim.opacity < 0.9999) {
-            const out = this.getFbo("layerB", this.width, this.height)
+            current = this.runSharpen(current, this.getFbo("layerB", this.width, this.height), grade.sharpen)
+        }
+        if (layer.clip.areas?.length) current = this.drawAreas(current, layer, crop, anim, time)
+
+        if (anim.opacity < 0.9999) {
+            const out = this.getFbo("layerD", this.width, this.height)
             this.bindTarget(out)
             gl.disable(gl.BLEND)
             this.blit(current.tex, anim.opacity)
             current = out
         }
 
+        return current
+    }
+
+    private runSharpen(src: FboEntry, out: FboEntry, amount: number): FboEntry {
+        const gl = this.gl
+        const soft = this.getFbo("layerC", this.width, this.height)
+        this.runBlurCopy(src, out, soft, Math.max(0.75, this.height * 0.0022))
+        this.bindTarget(out)
+        gl.disable(gl.BLEND)
+        gl.useProgram(this.progSharpen.program)
+        gl.bindVertexArray(this.quadVao)
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, src.tex)
+        gl.uniform1i(this.progSharpen.uniforms.uTex, 0)
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, soft.tex)
+        gl.uniform1i(this.progSharpen.uniforms.uBlur, 1)
+        gl.uniform1f(this.progSharpen.uniforms.uAmount, amount * 2.2)
+        gl.uniform1f(this.progSharpen.uniforms.uOpacity, 1)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+        return out
+    }
+
+    /** Every area changes the picture that the areas before it left behind. */
+    private drawAreas(src: FboEntry, layer: Layer, crop: CropRect, anim: AnimState, time: number): FboEntry {
+        const gl = this.gl
+        const w = this.width
+        const h = this.height
+        const place = layerMatrixFromState(layer, crop, anim, w, h)
+        const inverse = invertPlace(place)
+        if (!inverse) return src
+        // A picture made by the graphics card starts at the bottom: drawn upside down it is the right way up
+        const whole = buildMatrix(w, h, w, h, "contain", 0, 0, 1, 0, false, true)
+        let current = src
+        let turn = 0
+        for (const area of layer.clip.areas ?? []) {
+            const grade = resolveGrade({ ...layer.clip, colour: area.colour, filter: area.filter, chroma: undefined }, 0)
+            if (!grade.hasColour && grade.blur <= 1e-4 && grade.sharpen <= 1e-4) continue
+            let top = this.getFbo("areaTop", w, h)
+            const scratch = this.getFbo("areaScratch", w, h)
+            this.bindTarget(top, 0, 0, 0, 0)
+            gl.disable(gl.BLEND)
+            this.bindGradeProgram(current.tex, whole, w, h, { left: 0, top: 0, width: 1, height: 1 }, grade, 1, time, false)
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+            if (grade.blur > 1e-4) this.runBlur(top, scratch, grade.blur * h * 0.025)
+            if (grade.sharpen > 1e-4) top = this.runSharpen(top, scratch, grade.sharpen)
+
+            const out = this.getFbo(turn++ % 2 ? "areaB" : "areaA", w, h)
+            this.bindTarget(out)
+            gl.disable(gl.BLEND)
+            const u = this.progArea.uniforms
+            gl.useProgram(this.progArea.program)
+            gl.bindVertexArray(this.quadVao)
+            gl.activeTexture(gl.TEXTURE0)
+            gl.bindTexture(gl.TEXTURE_2D, current.tex)
+            gl.uniform1i(u.uBase, 0)
+            gl.activeTexture(gl.TEXTURE1)
+            gl.bindTexture(gl.TEXTURE_2D, top.tex)
+            gl.uniform1i(u.uTop, 1)
+            gl.uniformMatrix3fv(u.uInverse, false, inverse)
+            gl.uniform2f(u.uResolution, w, h)
+            gl.uniform4f(u.uPlace, area.x, area.y, Math.max(0.005, area.width / 2), Math.max(0.005, area.height / 2))
+            gl.uniform1f(u.uFeather, area.feather)
+            gl.uniform1i(u.uRectangle, area.shape === "rectangle" ? 1 : 0)
+            gl.uniform1i(u.uOutside, area.outside ? 1 : 0)
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+            current = out
+        }
         return current
     }
 
@@ -1415,6 +1496,13 @@ export class Compositor {
         gl.uniform1f(u.uMono, grade.mono)
         gl.uniform1f(u.uTime, time)
     }
+}
+
+function invertPlace(m: Mat3): Mat3 | null {
+    const [a, b, , c, d, , e, f] = m
+    const det = a * d - b * c
+    if (Math.abs(det) < 1e-9) return null
+    return [d / det, -b / det, 0, -c / det, a / det, 0, (c * f - d * e) / det, (b * e - a * f) / det, 1]
 }
 
 function layerMatrixFromState(layer: Layer, crop: CropRect, anim: AnimState, pw: number, ph: number): Mat3 {

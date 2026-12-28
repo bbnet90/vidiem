@@ -1,6 +1,6 @@
 // Lucide icons used: sliders-horizontal, palette, volume-2, volume-x, gauge, sparkles, type, chevron-left, chevron-right, diamond, rotate-ccw, rotate-cw, flip-horizontal-2, flip-vertical-2, pipette, scissors, snowflake, align-left, align-center, align-right, bold, italic, maximize-2, unfold-horizontal
 
-import { detachAudio, findClip, setKey, setSpeed, removeKey, updateClips, valueAt } from "../edit"
+import { MAX_AREAS, detachAudio, findClip, setKey, setSpeed, removeKey, updateClips, valueAt } from "../edit"
 import { t } from "../i18n"
 import { LOOKS } from "../looks"
 import type { Player } from "../player"
@@ -12,6 +12,7 @@ import {
     round,
     type Animation,
     type AnimationName,
+    type Area,
     type Blend,
     type ChromaKey,
     type Clip,
@@ -35,7 +36,7 @@ export interface InspectorActions {
     setProject(change: Partial<Pick<Project, "width" | "height" | "fps" | "background" | "name">>): void
 }
 
-type TabId = "picture" | "colour" | "sound" | "speed" | "animation" | "text"
+type TabId = "picture" | "colour" | "areas" | "sound" | "speed" | "animation" | "text"
 type CaptionTextStyle = TextStyle & { highlight?: string }
 type SyncFn = () => void
 
@@ -227,6 +228,7 @@ const TEXT_PRESETS: TextPreset[] = [
 const TAB_META: Record<TabId, { label: string; icon: string }> = {
     picture: { label: "Picture", icon: "sliders-horizontal" },
     colour: { label: "Colour", icon: "palette" },
+    areas: { label: "Areas", icon: "scan" },
     sound: { label: "Sound", icon: "volume-2" },
     speed: { label: "Speed", icon: "gauge" },
     animation: { label: "Animation", icon: "sparkles" },
@@ -308,10 +310,10 @@ const clipHasAudio = (project: Project, clip: Clip): boolean => {
 const tabsForClip = (project: Project, clip: Clip): TabId[] => {
     if (clip.kind === "audio") return ["sound", "speed"]
     if (clip.kind === "text") return ["text", "picture", "animation"]
-    if (clip.kind === "image") return ["picture", "colour", "animation"]
+    if (clip.kind === "image") return ["picture", "colour", "areas", "animation"]
     return clipHasAudio(project, clip)
-        ? ["picture", "colour", "sound", "speed", "animation"]
-        : ["picture", "colour", "speed", "animation"]
+        ? ["picture", "colour", "areas", "sound", "speed", "animation"]
+        : ["picture", "colour", "areas", "speed", "animation"]
 }
 
 const defaultTextStyle = (): CaptionTextStyle => ({
@@ -1334,6 +1336,63 @@ export function startInspector(
         })
     }
 
+    const buildAreasTab = (container: HTMLElement, clipId: Id): void => {
+        const list = (): Area[] => getSingleClip(clipId)?.areas ?? []
+        const write = (areas: Area[], key: string, commit: boolean): void => applyUpdate([clipId], { areas: areas.length ? areas : undefined }, key, commit)
+        const add = (shape: Area["shape"]): void => {
+            const id = crypto.randomUUID()
+            write([...list(), { id, shape, x: 0.5, y: 0.5, width: 0.5, height: 0.5, feather: 0.3, colour: { brightness: 0.3 } }], "area-add", true)
+            store.pickArea(id)
+        }
+        const sec = addSection(container, "Areas")
+        sec.append(h("p", { class: "ins-hint" }, t("Change the colours of only one part of the picture. Drag the shape on the picture to place it.")))
+        const addRow = h("div", { class: "ins-btn-grid ins-cols-2" })
+        for (const [shape, label] of [["ellipse", "Add ellipse"], ["rectangle", "Add rectangle"]] as const) {
+            const btn = h("button", { type: "button", class: "ins-chip-btn" }, t(label))
+            btn.addEventListener("click", () => add(shape))
+            syncs.push(() => { btn.disabled = list().length >= MAX_AREAS })
+            btn.disabled = list().length >= MAX_AREAS
+            addRow.append(btn)
+        }
+        sec.append(addRow)
+        const areas = list()
+        if (areas.length === 0) return
+        const current = areas.find(a => a.id === store.area) ?? null
+        const rows = h("div", { class: "ins-btn-grid ins-cols-2" })
+        areas.forEach((a, i) => {
+            const btn = h("button", { type: "button", class: a === current ? "ins-chip-btn is-active" : "ins-chip-btn", "aria-pressed": String(a === current) }, t("Area {0}", i + 1))
+            btn.addEventListener("click", () => store.pickArea(a.id))
+            rows.append(btn)
+        })
+        sec.append(rows)
+        if (!current) return
+        const id = current.id
+        const get = (): Area => list().find(a => a.id === id) ?? current
+        const patch = (change: Partial<Area>, key: string, commit: boolean): void => write(list().map(a => a.id === id ? { ...a, ...change } : a), `area-${key}`, commit)
+        addSliderControl(sec, {
+            label: "Soft edge", min: 0, max: 100, step: 1, defaultValue: 30, unit: "%", precision: 0,
+            read: () => round(get().feather * 100), write: (v, commit) => patch({ feather: round(clamp(v / 100, 0, 1)) }, "feather", commit),
+        })
+        addToggleControl(sec, "Outside the shape", () => get().outside === true, on => patch({ outside: on || undefined }, "outside", true))
+        const remove = h("button", { type: "button", class: "ins-chip-btn" }, t("Delete this area"))
+        remove.addEventListener("click", () => { write(list().filter(a => a.id !== id), "area-delete", true); store.pickArea(null) })
+        sec.append(remove)
+        const look = addSection(container, "Looks", () => patch({ filter: undefined }, "look", true))
+        addSelectControl(look, "Look", [{ value: "", label: t("None") }, ...LOOKS.map(l => ({ value: l.id, label: l.name }))], () => get().filter?.id ?? "",
+            v => patch({ filter: v ? { id: v, strength: get().filter?.strength ?? 1 } : undefined }, "look", true))
+        addSliderControl(look, {
+            label: "Strength", min: 0, max: 100, step: 1, defaultValue: 100, unit: "%", precision: 0, disabled: () => !get().filter,
+            read: () => round((get().filter?.strength ?? 1) * 100), write: (v, commit) => { const f = get().filter; if (f) patch({ filter: { ...f, strength: round(clamp(v / 100, 0, 1)) } }, "strength", commit) },
+        })
+        for (const [title, specs] of [["Light", COLOUR_LIGHT], ["Colour", COLOUR_TONE], ["Effects", COLOUR_EFFECTS.filter(s => s.key !== "vignette")]] as const) {
+            const part = addSection(container, title, () => patch({ colour: { ...get().colour, ...Object.fromEntries(specs.map(s => [s.key, 0])) } }, "colour-reset", true))
+            for (const spec of specs) addSliderControl(part, {
+                label: spec.label, min: spec.min, max: spec.max, step: 1, defaultValue: 0, precision: 0,
+                read: () => round((get().colour[spec.key] ?? 0) * 100), write: (v, commit) => patch({ colour: { ...get().colour, [spec.key]: round(clamp(v / 100, spec.min / 100, spec.max / 100)) } }, `colour-${spec.key}`, commit),
+            })
+        }
+    }
+
     const buildSoundTab = (container: HTMLElement, clipId: Id): void => {
         const getClip = (): Clip => getSingleClip(clipId)!
         const sec = addSection(container, "Sound", () =>
@@ -1901,7 +1960,7 @@ export function startInspector(
     const selectionKeyOf = (): string => {
         const chosen = getChosen()
         if (chosen.length === 0) return "none"
-        return chosen.map(c => `${c.id}:${c.kind}:${clipHasAudio(store.project, c) ? 1 : 0}:${c.caption ? 1 : 0}`).join("|")
+        return `${store.area}|` + chosen.map(c => `${(c.areas ?? []).map(a => a.id).join()}:${c.id}:${c.kind}:${clipHasAudio(store.project, c) ? 1 : 0}:${c.caption ? 1 : 0}`).join("|")
     }
 
     const render = (): void => {
@@ -1992,6 +2051,7 @@ export function startInspector(
 
         if (activeTab === "picture") buildPictureTab(panel, clip.id, clip.kind === "text")
         else if (activeTab === "colour") buildColourTab(panel, clip.id)
+        else if (activeTab === "areas") buildAreasTab(panel, clip.id)
         else if (activeTab === "sound") buildSoundTab(panel, clip.id)
         else if (activeTab === "speed") buildSpeedTab(panel, clip.id)
         else if (activeTab === "animation") buildAnimationTab(panel, clip.id, clip.kind === "text")

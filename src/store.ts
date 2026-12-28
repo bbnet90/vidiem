@@ -16,6 +16,8 @@ export class Store {
     snap = true
     blade = false
     clipboard: Clip[] = []
+    /** The area being edited on the chosen clip. */
+    area: Id | null = null
     #undo: Project[] = []
     #redo: Project[] = []
     #merge = ""
@@ -39,7 +41,7 @@ export class Store {
 
     open(project: Project): void {
         this.project = project; this.#undo = []; this.#redo = []; this.#merge = ""
-        this.selection = new Set(); this.time = 0
+        this.selection = new Set(); this.area = null; this.time = 0
         this.emit("project"); this.emit("selection"); this.emit("time")
     }
     /** merge: steps with the same name within a second become one undo step, for sliders and dragging. */
@@ -65,7 +67,8 @@ export class Store {
         this.emit("project")
         if (kept.length !== this.selection.size) this.select(kept)
     }
-    select(ids: Iterable<Id>): void { this.selection = new Set(ids); this.emit("selection") }
+    pickArea(id: Id | null): void { if (id !== this.area) { this.area = id; this.emit("selection") } }
+    select(ids: Iterable<Id>): void { this.selection = new Set(ids); this.area = null; this.emit("selection") }
     seek(time: number): void {
         time = Math.max(0, Math.min(time, this.duration))
         if (time !== this.time) { this.time = time; this.emit("time") }

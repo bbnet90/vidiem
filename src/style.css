@@ -48,7 +48,7 @@ select { appearance: auto }
 .stage { position: relative; overflow: hidden; min-height: 0 }
 .stage canvas { position: absolute; box-shadow: 0 0 0 1px var(--line) }
 .stage svg.handles { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
-.handles polygon { fill: transparent; stroke: var(--accent); stroke-width: 1.5; cursor: move } .handles circle { fill: #fff; stroke: var(--accent); stroke-width: 1.5; cursor: nwse-resize } .handles circle.turn { cursor: grab } .handles line { stroke: var(--accent) } .handles .guide { stroke-dasharray: 4 3 }
+.handles polygon { fill: transparent; stroke: var(--accent); stroke-width: 1.5; cursor: move } .handles circle { fill: #fff; stroke: var(--accent); stroke-width: 1.5; cursor: nwse-resize } .handles .frame { stroke-dasharray: 4 4; opacity: .6; pointer-events: none } .handles circle.turn { cursor: grab } .handles line { stroke: var(--accent) } .handles .guide { stroke-dasharray: 4 3 }
 .stage .empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; color: var(--muted); pointer-events: none } .stage .empty button { pointer-events: auto }
 .transport { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 10px; background: var(--surface); font-variant-numeric: tabular-nums }
 .transport .time { margin-right: auto } .transport .time b { color: var(--accent); font-weight: 600 } .transport .right { margin-left: auto; display: flex; gap: 4px }

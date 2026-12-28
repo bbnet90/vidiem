@@ -1,4 +1,4 @@
-import {
+import { type Area,
     KEY_LIMITS,
     MIN_CLIP,
     PHOTO_SECONDS,
@@ -138,6 +138,7 @@ const cloneClip = (c: Clip, freshId = false): Clip => {
     if (c.colour !== undefined) next.colour = { ...c.colour }
     if (c.filter !== undefined) next.filter = { ...c.filter }
     if (c.chroma !== undefined) next.chroma = { ...c.chroma }
+    if (c.areas !== undefined) next.areas = c.areas.map(a => ({ ...a, colour: { ...a.colour }, ...(a.filter && { filter: { ...a.filter } }) }))
     if (c.animIn !== undefined) next.animIn = { ...c.animIn }
     if (c.animOut !== undefined) next.animOut = { ...c.animOut }
     if (c.transition !== undefined) next.transition = { ...c.transition }
@@ -1304,6 +1305,23 @@ const checkColour = (raw: unknown, label: string): Partial<Colour> => {
     return out
 }
 
+const checkFilter = (raw: unknown, label: string): { id: string; strength: number } => {
+    if (!isRecord(raw)) throw new Error(`Invalid project: ${label} must be an object`)
+    return { id: reqString(raw, "id", `${label}.id`, true), strength: clamp(reqFinite(raw, "strength", `${label}.strength`), 0, 1) }
+}
+export const MAX_AREAS = 8
+const checkAreas = (raw: unknown, label: string): Area[] => {
+    if (!Array.isArray(raw) || raw.length > MAX_AREAS) throw new Error(`Invalid project: ${label} must be a list of at most ${MAX_AREAS}`)
+    return raw.map((a: unknown, i) => {
+        const at = `${label}[${i}]`
+        if (!isRecord(a) || (a.shape !== "ellipse" && a.shape !== "rectangle")) throw new Error(`Invalid project: ${at} is invalid`)
+        const n = (key: string, min: number, max: number): number => clamp(reqFinite(a, key, `${at}.${key}`), min, max)
+        return {
+            id: reqString(a, "id", `${at}.id`, true), shape: a.shape, x: n("x", -1, 2), y: n("y", -1, 2), width: n("width", .01, 3), height: n("height", .01, 3), feather: n("feather", 0, 1),
+            ...(a.outside === true && { outside: true }), colour: checkColour(a.colour, `${at}.colour`), ...(a.filter !== undefined && { filter: checkFilter(a.filter, `${at}.filter`) }),
+        }
+    })
+}
 const checkChroma = (raw: unknown, label: string): ChromaKey => {
     if (!isRecord(raw)) throw new Error(`Invalid project: ${label} must be an object`)
     return {
@@ -1476,13 +1494,10 @@ const checkClip = (
     }
     if (raw.colour !== undefined) clip.colour = checkColour(raw.colour, `${label}.colour`)
     if (raw.filter !== undefined) {
-        if (!isRecord(raw.filter)) throw new Error(`Invalid project: ${label}.filter must be an object`)
-        clip.filter = {
-            id: reqString(raw.filter, "id", `${label}.filter.id`, true),
-            strength: clamp(reqFinite(raw.filter, "strength", `${label}.filter.strength`), 0, 1),
-        }
+        clip.filter = checkFilter(raw.filter, `${label}.filter`)
     }
     if (raw.chroma !== undefined) clip.chroma = checkChroma(raw.chroma, `${label}.chroma`)
+    if (raw.areas !== undefined) clip.areas = checkAreas(raw.areas, `${label}.areas`)
     if (raw.animIn !== undefined) clip.animIn = checkAnimation(raw.animIn, duration, `${label}.animIn`)
     if (raw.animOut !== undefined) clip.animOut = checkAnimation(raw.animOut, duration, `${label}.animOut`)
     if (raw.transition !== undefined) clip.transition = checkTransition(raw.transition, `${label}.transition`)

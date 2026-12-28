@@ -312,4 +312,13 @@ export const TURKISH: Record<string, string> = {
     "Show shadow": "Gölgeyi göster",
     "Box": "Kutu",
     "Show box": "Kutuyu göster",
+    "Areas": "Bölgeler",
+    "Area {0}": "Bölge {0}",
+    "Add ellipse": "Elips ekle",
+    "Add rectangle": "Dikdörtgen ekle",
+    "Change the colours of only one part of the picture. Drag the shape on the picture to place it.": "Görüntünün yalnızca bir bölümünün renklerini değiştir. Yerleştirmek için şekli görüntünün üzerinde sürükle.",
+    "Soft edge": "Yumuşak kenar",
+    "Outside the shape": "Şeklin dışı",
+    "Delete this area": "Bu bölgeyi sil",
+    "Look": "Filtre",
 }

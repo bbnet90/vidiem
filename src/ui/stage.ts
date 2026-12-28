@@ -5,7 +5,7 @@ import { t } from "../i18n"
 import type { Player } from "../player"
 import type { Store } from "../store"
 import { textBox } from "../text"
-import { clipEnd, type Clip, type KeyProperty, type Transform } from "../types"
+import { clipEnd, type Area, type Clip, type KeyProperty, type Transform } from "../types"
 import { el } from "./dom"
 
 const NS = "http://www.w3.org/2000/svg"
@@ -50,10 +50,19 @@ export function startStage(host: HTMLElement, store: Store, player: Player): voi
         svg.replaceChildren(...guides)
         const c = store.playing ? null : chosen(), points = c && corners(c)
         if (!c || !points) return
+        const area = c.areas?.find(a => a.id === store.area)
+        if (area) return drawArea(area, points.map(screen))
         const p = points.map(screen), middle: [number, number] = [(p[0]![0] + p[2]![0]) / 2, (p[0]![1] + p[2]![1]) / 2]
         const edge: [number, number] = [(p[0]![0] + p[1]![0]) / 2, (p[0]![1] + p[1]![1]) / 2], long = Math.hypot(edge[0] - middle[0], edge[1] - middle[1]) || 1
         const turn: [number, number] = [edge[0] + (edge[0] - middle[0]) / long * 24, edge[1] + (edge[1] - middle[1]) / long * 24]
         svg.append(shape("polygon", { points: p.map(x => x.join()).join(" "), "data-do": "move" }), shape("line", { x1: edge[0], y1: edge[1], x2: turn[0], y2: turn[1] }), shape("circle", { cx: turn[0], cy: turn[1], r: 6, class: "turn", "data-do": "turn" }), ...p.map(x => shape("circle", { cx: x[0], cy: x[1], r: 6, "data-do": "scale" })))
+    }
+    /** An area moves and stretches inside the clip's four corners. */
+    function drawArea(a: Area, p: [number, number][]): void {
+        const at = (u: number, v: number): [number, number] => [0, 1].map(i => p[0]![i]! + (p[1]![i]! - p[0]![i]!) * u + (p[3]![i]! - p[0]![i]!) * v) as [number, number]
+        const w = a.width / 2, h = a.height / 2, line = a.shape === "ellipse" ? Array.from({ length: 48 }, (_, i) => at(a.x + w * Math.cos(i * Math.PI / 24), a.y + h * Math.sin(i * Math.PI / 24))) : [at(a.x - w, a.y - h), at(a.x + w, a.y - h), at(a.x + w, a.y + h), at(a.x - w, a.y + h)]
+        svg.append(shape("polygon", { points: p.map(x => x.join()).join(" "), class: "frame" }), shape("polygon", { points: line.map(x => x.join()).join(" "), "data-do": "area-move" }),
+            ...([[1, 0, "area-width"], [-1, 0, "area-width"], [0, 1, "area-height"], [0, -1, "area-height"], [1, 1, "area-both"]] as const).map(([u, v, job]) => { const [cx, cy] = at(a.x + w * u, a.y + h * v); return shape("circle", { cx, cy, r: 6, "data-do": job }) }))
     }
     /** With keys on a value, a change makes a key at the playhead. */
     const apply = (c: Clip, change: Partial<Transform>): void => {
@@ -84,11 +93,24 @@ export function startStage(host: HTMLElement, store: Store, player: Player): voi
         const clip = c, from = placeOf(clip), { width, height } = store.project, cx = width * (.5 + from.x), cy = height * (.5 + from.y)
         const angle = Math.atan2(y - cy, x - cx), far = Math.hypot(x - cx, y - cy) || 1
         svg.setPointerCapture(e.pointerId)
+        const area = job?.startsWith("area-") ? clip.areas?.find(a => a.id === store.area) : undefined, box = area && corners(clip)
+        // From the picture to 0-1 inside the clip, also when it is turned
+        const local = ([px, py]: [number, number]): [number, number] => {
+            const [o, r, , d] = box!, ax = r![0] - o![0], ay = r![1] - o![1], bx = d![0] - o![0], by = d![1] - o![1], det = ax * by - ay * bx || 1
+            return [((px - o![0]) * by - (py - o![1]) * bx) / det, ((py - o![1]) * ax - (px - o![0]) * ay) / det]
+        }
+        const first = area && local([x, y])
         const move = (m: PointerEvent): void => {
             const [a, b] = picture(m), now = findClip(store.project, clip.id)?.clip
             if (!now) return
             guides = []
-            if (job === "scale") apply(now, { scale: Math.max(.01, Math.min(20, from.scale * Math.hypot(a - cx, b - cy) / far)) })
+            if (area && first) {
+                const [u, w] = local([a, b]), size = (n: number): number => Math.max(.02, Math.min(3, Math.abs(n) * 2)), change: Partial<Area> = {}
+                if (job === "area-move") { change.x = Math.max(-1, Math.min(2, area.x + u - first[0])); change.y = Math.max(-1, Math.min(2, area.y + w - first[1])) }
+                if (job === "area-width" || job === "area-both") change.width = size(u - area.x)
+                if (job === "area-height" || job === "area-both") change.height = size(w - area.y)
+                store.change(updateClips(store.project, [clip.id], k => ({ areas: k.areas?.map(q => q.id === area.id ? { ...q, ...change } : q) })), "area-" + area.id)
+            } else if (job === "scale") apply(now, { scale: Math.max(.01, Math.min(20, from.scale * Math.hypot(a - cx, b - cy) / far)) })
             else if (job === "turn") {
                 let r = from.rotation + (Math.atan2(b - cy, a - cx) - angle) * 180 / Math.PI
                 if (!m.altKey && Math.abs(r - Math.round(r / 45) * 45) < 3) r = Math.round(r / 45) * 45
