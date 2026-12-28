@@ -28,6 +28,8 @@ def save_as(window, data, answer):
 
 
 def pick(window, data, answer):
+    if not data["multiple"]:  # finding a moved file
+        return answer([window.host.allow(str(media / "moved" / "b.mp4"))])
     answer([f for f in (window.host.allow(str(p)) for p in sorted(media.glob("[a-z].*"))) if f])
 
 
@@ -53,6 +55,8 @@ def fake_openrouter(body):
 
 
 vidiem.transcribe = fake_openrouter
+# Stands in for the microphone: a steady tone
+vidiem.RECORDER = ["ffmpeg", "-v", "error", "-y", "-re", "-f", "lavfi", "-i", "sine=frequency=500:sample_rate=48000", "-ac", "1"]
 vidiem.Key.load = classmethod(lambda _c: "test")
 vidiem.Window.save_as, vidiem.Window.pick = save_as, pick
 normal = vidiem.Window.started

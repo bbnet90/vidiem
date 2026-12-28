@@ -397,6 +397,9 @@ export function addSource(p: Project, s: Source): Project {
     return { ...p, sources: [...p.sources, s], changed: Date.now() }
 }
 
+/** The same material from another place on the disk: every clip stays as it is. */
+export const relinkSource = (p: Project, id: Id, found: Source): Project => ({ ...p, sources: p.sources.map(s => s.id === id ? { ...found, id } : s), changed: Date.now() })
+
 const placeOnFreeTrack = (
     tracks: Track[],
     clip: Clip,

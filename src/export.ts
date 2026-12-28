@@ -7,7 +7,7 @@ import { FrameReader } from "./media"
 import { frameTime, pairsAt, Scene } from "./scene"
 import type { Clip, Id, Project } from "./types"
 
-export interface ExportOptions { height: number; fps: number; quality: "small" | "normal" | "high"; from?: number; to?: number }
+export interface ExportOptions { height: number; fps: number; quality: "small" | "normal" | "high"; only?: "sound"; from?: number; to?: number }
 export interface Sink { write(position: number, data: Uint8Array<ArrayBuffer>): Promise<void> }
 
 /** Width and height for a wished height of the shorter side, always even. */
@@ -23,22 +23,23 @@ export class Stopped extends Error { }
 
 export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, progress: (part: number) => void, stop: AbortSignal): Promise<void> {
     const from = o.from ?? 0, to = Math.min(o.to ?? Infinity, projectDuration(p)), frames = Math.max(1, Math.round((to - from) * o.fps)), [w, h] = exportSize(p, o.height)
-    const rate = bitrate(w, h, o.fps, o.quality)
-    if (!await canEncodeVideo("avc", { width: w, height: h, bitrate: rate })) throw new Error(`This computer cannot make H.264 video in ${w} × ${h}`)
+    const rate = bitrate(w, h, o.fps, o.quality), pictures = o.only !== "sound"
+    if (pictures && !await canEncodeVideo("avc", { width: w, height: h, bitrate: rate })) throw new Error(`This computer cannot make H.264 video in ${w} × ${h}`)
     const canvas = new OffscreenCanvas(w, h), compositor = new Compositor(canvas), scene = new Scene()
     compositor.resize(w, h)
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target: new StreamTarget(new WritableStream({ write: c => sink.write(c.position, c.data) }), { chunked: true, chunkSize: 4 << 20 }) })
     const video = new CanvasSource(canvas, { codec: "avc", bitrate: rate, keyFrameInterval: 2, latencyMode: "quality", hardwareAcceleration: "no-preference" })
-    output.addVideoTrack(video, { frameRate: o.fps })
+    if (pictures) output.addVideoTrack(video, { frameRate: o.fps })
     const withSound = soundClips(p, from, to).length > 0, sound = new AudioSampleSource({ codec: "aac", bitrate: 192000 })
     if (withSound) output.addAudioTrack(sound)
+    if (!pictures && !withSound) throw new Error("There is no sound in this part")
 
     const time = (n: number): number => from + (n + .001) / o.fps
     // First which frames every clip needs, then each clip is decoded once from front to back
     const wishes = new Map<Id, { clip: Clip; times: number[] }>()
     const sources = new Map(p.sources.map(s => [s.id, s]))
     const seen = (n: number): Clip[] => pairsAt(p, time(n)).flatMap(x => x.next ? [x.clip, x.next] : [x.clip]).filter(c => c.kind !== "text")
-    for (let n = 0; n < frames; n++) for (const clip of seen(n)) {
+    if (pictures) for (let n = 0; n < frames; n++) for (const clip of seen(n)) {
         const source = sources.get(clip.source!)
         if (!source) continue
         const wish = wishes.get(clip.id) ?? { clip, times: [] }
@@ -53,6 +54,7 @@ export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, prog
         const addSound = async (): Promise<void> => {
             for (let at = from; at < to; at += SECONDS) {
                 checkStop()
+                if (!pictures) progress((at - from) / (to - from))
                 const [left, right] = await mix(p, at, Math.min(to, at + SECONDS))
                 if (!left.length) continue
                 // One AAC packet at a time: WebKitGTK gives all packets of a longer piece the same time
@@ -85,7 +87,7 @@ export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, prog
             }
             video.close()
         }
-        const both = [addPictures(), ...(withSound ? [addSound()] : [])]
+        const both = [...(pictures ? [addPictures()] : []), ...(withSound ? [addSound()] : [])]
         try { await Promise.all(both) } catch (error) { inner.abort(); await Promise.allSettled(both); throw error }
         await output.finalize()
     } catch (error) {
@@ -96,4 +98,20 @@ export async function exportVideo(p: Project, o: ExportOptions, sink: Sink, prog
         for (const r of readers.values()) { await r.steps.return().catch(() => undefined); r.reader.dispose() }
         compositor.dispose()
     }
+}
+
+/** One moment of the video in full size, as a PNG file. */
+export async function exportPicture(p: Project, time: number, short: number): Promise<Blob> {
+    const [w, h] = exportSize(p, short), canvas = new OffscreenCanvas(w, h), compositor = new Compositor(canvas), readers = new Map<Id, FrameReader>()
+    compositor.resize(w, h)
+    try {
+        for (const x of pairsAt(p, time)) for (const c of x.next ? [x.clip, x.next] : [x.clip]) {
+            const source = p.sources.find(s => s.id === c.source)
+            if (c.kind === "text" || !source) continue
+            const reader = new FrameReader(source); readers.set(c.id, reader)
+            await reader.still(frameTime(c, source, time))
+        }
+        compositor.draw(new Scene().items(p, time, w, h, c => readers.get(c.id) ?? null), p.background, time)
+        return await canvas.convertToBlob({ type: "image/png" })
+    } finally { for (const r of readers.values()) r.dispose(); compositor.dispose() }
 }

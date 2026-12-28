@@ -1,13 +1,13 @@
 // The panel at the top left: files, texts, captions, transitions and looks
 import { cuesToClips, chunkPlan, makeCues, parseSubtitles, readAnswer, requestBody, toBase64, toSRT, wavFile, type Cue } from "../captions"
 import { mix, RATE, soundClips } from "../audio"
-import { addClip, addSource, defaultClip, findClip, setTransition, updateClips } from "../edit"
+import { addClip, addSource, defaultClip, findClip, relinkSource, setTransition, updateClips } from "../edit"
 import { call, type PickedFile, type Settings } from "../host"
 import { t } from "../i18n"
 import { LOOKS } from "../looks"
 import { readSource, thumbnail } from "../media"
 import type { Store } from "../store"
-import type { Clip, Id, TextStyle, TransitionName } from "../types"
+import type { Clip, Id, Project, Source, TextStyle, TransitionName } from "../types"
 import { button, clock, el, icon, toast } from "./dom"
 
 export type Tab = "media" | "audio" | "text" | "captions" | "transitions" | "looks"
@@ -25,7 +25,7 @@ const TEXTS: { name: string; content: string; y: number; style: Partial<TextStyl
 ]
 const CAPTION: Partial<TextStyle> = { size: .055, bold: true, outline: { colour: "#000000", width: .06 }, maxWidth: .84 }
 
-export function startBin(host: HTMLElement, store: Store, settings: Settings, save: () => void): Bin {
+export function startBin(host: HTMLElement, store: Store, settings: Settings, save: () => void, reopen: (p: Project) => void): Bin {
     let tab: Tab = "media", busy: AbortController | null = null, status = ""
     const nav = el("nav", { role: "tablist", label: t("Panels") }), body = el("div", { class: "body", role: "tabpanel" })
     host.append(nav, body)
@@ -139,12 +139,26 @@ export function startBin(host: HTMLElement, store: Store, settings: Settings, sa
             el("div", { class: "tiles" }, ...list.map(s => {
                 const canvas = el("canvas")
                 if (!audio) queueMicrotask(() => picture(canvas, s.id))
-                const b = tile(s.name, audio ? icon("music") : canvas, () => place(s.id, store.magnet && !audio ? store.duration : store.time, null), { draggable: "true", title: s.name + "\n" + t("Click or drag it to the timeline") })
+                const b = tile(s.name, audio ? icon("music") : canvas, () => lost.has(s.id) ? void relink(s).catch((x: Error) => toast(x.message, true)) : place(s.id, store.magnet && !audio ? store.duration : store.time, null), { draggable: "true", title: s.name + "\n" + t("Click or drag it to the timeline") })
                 b.addEventListener("dragstart", e => { e.dataTransfer!.setData("application/x-vidiem-source", s.id); e.dataTransfer!.effectAllowed = "copy" })
                 if (s.duration) b.append(el("span", { class: "length" }, clock(s.duration)))
-                if (lost.has(s.id)) { b.classList.add("lost"); b.title = t("The file is not where it was: {0}", s.path) }
+                if (lost.has(s.id)) { b.classList.add("lost"); b.title = t("The file is not where it was: {0}", s.path) + "\n" + t("Click to find it") }
                 return b
             }))]
+    }
+    /** The person shows where one file is now; the other missing ones are looked for in the same folder. */
+    async function relink(s: Source): Promise<void> {
+        const [file] = await call("pick", { kind: s.kind === "audio" ? "audio" : "media", multiple: false })
+        if (!file) return
+        const others = store.project.sources.filter(x => x.id !== s.id && lost.has(x.id)), beside = await call("beside", { path: file.path, names: others.map(x => x.path.split("/").pop()!) })
+        let p = store.project
+        for (const [old, now] of [[s, file] as const, ...others.map((x, i) => [x, beside[i]] as const)]) {
+            if (!now) continue
+            const found = await readSource(now)
+            if (found.kind !== old.kind) { if (old === s) throw new Error(t("This is another kind of file")); continue }
+            p = relinkSource(p, old.id, found)
+        }
+        reopen(p)
     }
     let cueList: HTMLElement | null = null
     function captions(): (Node | null)[] {

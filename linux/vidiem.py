@@ -5,7 +5,9 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -42,6 +44,7 @@ KINDS = {
     "project": ["vidiem"],
 }
 KINDS["media"] = KINDS["video"] + KINDS["image"] + KINDS["audio"]
+RECORDER = ["pw-record", "--rate", "48000", "--channels", "1"]
 PART = 16 << 20  # the most that is read at once
 NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
 
@@ -127,6 +130,7 @@ class Host:
     def __init__(self, window):
         self.window = window
         self.allowed, self.targets, self.writing = set(), set(), {}
+        self.recorder = None  # the program that listens, and its file
 
     def allow(self, path):
         path = Path(path)
@@ -238,11 +242,45 @@ class Host:
     def do_fonts(self, _d):
         return sorted({f.get_name() for f in self.window.get_pango_context().list_families()}, key=str.casefold)
 
+    def folder(self, project):
+        folder = self.place(project).with_suffix(".files")
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def do_recordStart(self, d):
+        """The microphone is only open between this and recordStop."""
+        if self.recorder:
+            raise ValueError("Already recording")
+        if not shutil.which(RECORDER[0]):
+            raise ValueError("pw-record is missing. Install pipewire-utils.")
+        handle, name = tempfile.mkstemp(dir=self.folder(d["project"]), prefix="voice-", suffix=".wav")
+        os.close(handle)
+        self.recorder = (subprocess.Popen([*RECORDER, name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), name)
+
+    def do_recordStop(self, d):
+        if not self.recorder:
+            return None
+        (program, name), self.recorder = self.recorder, None
+        program.send_signal(signal.SIGINT)
+        try:
+            program.wait(3)
+        except subprocess.TimeoutExpired:
+            program.kill()
+            program.wait()
+        if not d["keep"] or os.path.getsize(name) < 1000:
+            os.unlink(name)
+            return None
+        return self.allow(name)
+
+    def do_beside(self, d):
+        """Files with these names in the folder of a file the person has just chosen."""
+        if d["path"] not in self.allowed:
+            raise PermissionError("This file was not chosen")
+        return [self.allow(Path(d["path"]).parent / os.path.basename(name)) for name in d["names"]]
+
     def do_keepPicture(self, d):
         """A still of a video. It lives next to the saved project."""
-        folder = self.place(d["project"]).with_suffix(".files")
-        folder.mkdir(parents=True, exist_ok=True)
-        handle, name = tempfile.mkstemp(dir=folder, prefix="still-", suffix=".jpg")
+        handle, name = tempfile.mkstemp(dir=self.folder(d["project"]), prefix="still-", suffix=".jpg")
         with os.fdopen(handle, "wb") as out:
             out.write(base64.b64decode(d["data"], validate=True))
         return self.allow(name)
@@ -310,6 +348,7 @@ class Window(Adw.ApplicationWindow):
 
         def done(view, result):
             GLib.source_remove(timer)
+            self.host.do_recordStop({"keep": True})
             try:
                 if view.call_async_javascript_function_finish(result).to_string() == "stay":
                     self.closing = False
@@ -324,6 +363,7 @@ class Window(Adw.ApplicationWindow):
     def crashed(self, *_):
         self.ready = False
         self.host.stop_writing()
+        self.host.do_recordStop({"keep": True})
         self.view.load_uri("vidiem://app/index.html")
 
     # Questions from the page

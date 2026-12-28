@@ -24,6 +24,9 @@ interface Calls {
     keySave: [{ key: string | null }, null]
     transcribe: [{ body: object }, { status: number; body: unknown }]
     fonts: [null, string[]]
+    recordStart: [{ project: Id }, null]
+    recordStop: [{ keep: boolean }, PickedFile | null]
+    beside: [{ path: string; names: string[] }, (PickedFile | null)[]]
     keepPicture: [{ project: Id; data: string }, PickedFile]
     started: [null, null]
 }
