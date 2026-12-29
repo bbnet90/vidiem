@@ -150,7 +150,7 @@ impl App {
                 let mid = pos2(r.left() + m[4] as f32 * k, r.top() + m[5] as f32 * k);
                 if self.stage.areas { hold = self.hold_area(l, &m, r, k, pointer); }
                 else {
-                    let knob = knob(&q, mid);
+                    let knob = knob(&q, mid, r);
                     if knob.distance(pointer) < 12.0 { hold = Some(Hold::Turn { from: (pointer - mid).angle(), rotation: l.transform.rotation }); }
                     else if q.iter().any(|c| c.distance(pointer) < 12.0) { hold = Some(Hold::Scale { far: mid.distance(pointer).max(4.0), scale: l.transform.scale }); }
                     else if inside(&q, pointer) { hold = Some(Hold::Move { from: pointer, x: l.transform.x, y: l.transform.y }); }
@@ -204,7 +204,7 @@ impl App {
             if self.sel.len() > 1 { continue; }
             let mid = pos2(r.left() + m[4] as f32 * k, r.top() + m[5] as f32 * k);
             for c in q { paint.circle(c, 6.0, Color32::WHITE, Stroke::new(1.5, AMBER)); }
-            let n = knob(&q, mid);
+            let n = knob(&q, mid, r);
             paint.circle(n, 9.0, Color32::WHITE, Stroke::new(1.5, AMBER));
             paint.text(n, Align2::CENTER_CENTER, i::ROTATE_CCW, icon_font(11.0), INK);
         }
@@ -258,4 +258,5 @@ impl App {
     }
     pub fn remove_area(&mut self) { let n = self.area; let ids = self.sel.clone(); self.edit(None, |p| p.update(&ids, |c| if n < c.areas.len() { c.areas.remove(n); })); self.area = n.saturating_sub(1); }
 }
-fn knob(q: &[Pos2; 4], mid: Pos2) -> Pos2 { let low = q[2] + (q[3] - q[2]) * 0.5; let d = low - mid; low + if d.length() > 1.0 { d.normalized() * 26.0 } else { vec2(0.0, 26.0) } }
+/// The handle for turning: under the picture, or inside it where there is no room below
+fn knob(q: &[Pos2; 4], mid: Pos2, r: Rect) -> Pos2 { let low = q[2] + (q[3] - q[2]) * 0.5; let d = low - mid; let d = if d.length() > 1.0 { d.normalized() * 26.0 } else { vec2(0.0, 26.0) }; if r.expand(4.0).contains(low + d) || r.expand2(vec2(0.0, 4.0)).distance_to_pos(low + d) < 1.0 { low + d } else if r.contains(low) || r.distance_to_pos(low) < 2.0 { low - d } else { low + d } }

@@ -23,6 +23,17 @@ impl Store {
             tell();
         });
     }
+    /// Starts every look the project needs. True when nothing is missing any more.
+    pub fn need(self: &Arc<Self>, p: &Project, tell: impl Fn() + Send + Clone + 'static) -> bool {
+        let mut all = true;
+        for c in p.clips().filter(|c| c.steady > 0.0 && c.kind == ClipKind::Video) {
+            let Some(s) = p.source_of(c) else { continue };
+            if self.moves.lock().contains_key(&s.id) || self.failed(&s.id) { continue; }
+            all = false;
+            self.ask(s, tell.clone());
+        }
+        all
+    }
     pub fn failed(&self, id: &str) -> bool { self.failed.lock().contains(id) }
 }
 fn look(s: &Source, mut tell: impl FnMut(f32)) -> anyhow::Result<Moves> {

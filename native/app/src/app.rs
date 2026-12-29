@@ -468,6 +468,7 @@ impl eframe::App for App {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() { if !self.open { self.fresh(1920, 1080); } self.import(dropped, None); }
         if self.open {
+            { let c = ctx.clone(); self.store.need(&self.p, move || c.request_repaint()); }
             self.keys(&ctx);
             if self.player.playing() { let (at, d) = (self.time(), self.p.duration()); if (self.player.rate() > 0.0 && at >= d) || (self.player.rate() < 0.0 && at <= 0.0) { self.player.stop(); self.seek(at); } ctx.request_repaint(); }
             if self.full {
