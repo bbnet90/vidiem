@@ -171,9 +171,9 @@ impl App {
             let list: Vec<(usize, &str)> = SPEECH.iter().enumerate().map(|(n, x)| (n, t(x.1))).collect();
             if choice(ui, "speech", t("Spoken language"), &mut l, &list) { s.speech = SPEECH[l].0.into(); }
             if !s.online {
-                let mine = self.captions.own.as_ref().map(|o| tf("Your own Whisper ({0})", &o.name));
+                let mine = self.captions.own.as_ref().map(|_| t("Your own Whisper"));
                 let mut list = vec![("turbo", t("Best (0.6 GB)")), ("small", t("Small (0.2 GB), more mistakes"))];
-                if let Some(m) = &mine { list.insert(0, ("own", m)); }
+                if let Some(m) = mine { list.insert(0, ("own", m)); }
                 let mut m = list.iter().position(|m| m.0 == s.listen).unwrap_or(0);
                 let names: Vec<(usize, &str)> = list.iter().enumerate().map(|(n, x)| (n, x.1)).collect();
                 if choice(ui, "listen", t("Model"), &mut m, &names) { s.listen = list[m].0.into(); }
@@ -188,6 +188,7 @@ impl App {
                 if own || fetch::here(m) {
                     if main_button(ui, i::CAPTIONS, t("Make captions"), true).clicked() && self.p.duration() > 0.0 { self.start_captions(); }
                     dim(ui, t("Works without the internet. The sound never leaves this computer."));
+                    if let Some(o) = self.captions.own.as_ref().filter(|_| own) { dim(ui, &format!("faster-whisper {}", o.name)); }
                     if !own && ui.small_button(t("Delete the speech model")).clicked() { if let Err(e) = fetch::remove(m) { self.toast(e.to_string(), true); } }
                 } else {
                     if main_button(ui, i::CAPTIONS, t("Download the speech model"), true).clicked() { self.load_model(); }

@@ -632,4 +632,4 @@ Download the speech model	Ses modelini indir
 Needed only once, from huggingface.co. After that it works without the internet, and the sound never leaves this computer.	Yalnızca bir kez, huggingface.co'dan indirilir. Sonra internetsiz çalışır ve ses bu bilgisayardan çıkmaz.
 Where	Yer
 The first time takes a little longer.	İlk seferde biraz daha uzun sürer.
-Your own Whisper ({0})	Kendi Whisper'ın ({0})
+Your own Whisper	Kendi Whisper'ın
