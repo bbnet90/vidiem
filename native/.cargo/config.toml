@@ -1,0 +1,5 @@
+[env]
+PKG_CONFIG_PATH = { value = ".sdk/usr/lib64/pkgconfig", relative = true }
+PKG_CONFIG_ALLOW_SYSTEM_LIBS = "1"
+LIBCLANG_PATH = "/usr/lib64"
+BINDGEN_EXTRA_CLANG_ARGS = "-I/usr/lib/gcc/x86_64-redhat-linux/16/include"

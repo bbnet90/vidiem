@@ -1,0 +1,11 @@
+[package]
+name = "vidiem"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+vidiem-core = { path = "../core" }
+vidiem-engine = { path = "../engine" }
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+anyhow.workspace = true

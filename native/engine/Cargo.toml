@@ -1,0 +1,9 @@
+[package]
+name = "vidiem-engine"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+vidiem-core = { path = "../core" }
+ffmpeg-next.workspace = true
+anyhow.workspace = true
+realfft = "3"
