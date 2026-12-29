@@ -34,22 +34,26 @@ pub fn bitrate(w: u32, h: u32, fps: f64, o: &Options) -> usize {
 
 /// Pictures for the export: the readers decode ahead, and here it is waited for the right one
 struct Waiting { readers: HashMap<Id, Reader>, extras: Arc<dyn Extras>, stop: Arc<AtomicBool>, failed: Option<String> }
-impl Pictures for Waiting {
-    fn frame(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Arc<Frame>> {
+impl Waiting {
+    fn get(&mut self, c: &Clip, s: &Source, time: f64, pair: bool) -> (Option<Arc<Frame>>, Option<Arc<Frame>>) {
         let path = s.path.clone();
         let r = self.readers.entry(c.id.clone()).or_insert_with(|| Reader::new(path, Box::new(|| ())));
         // Slower than any real clip would be: every picture of the file is kept, none is jumped over
         let v = if c.kind != ClipKind::Video { 0.0 } else if c.reverse { -1.0 } else { 1.0 };
         let begin = Instant::now();
         loop {
-            let (f, right) = r.at(time, v);
-            if let Some(e) = r.failed() { self.failed = Some(format!("{}: {e}", s.name)); return f; }
-            if right { return f; }
-            if self.stop.load(Relaxed) { return f; }
-            if begin.elapsed() > Duration::from_secs(60) { self.failed = Some(format!("{}: no picture at {time:.2} s", s.name)); return f; }
+            let (f, next, right) = if pair { r.pair(time, v) } else { let (f, right) = r.at(time, v); (f, None, right) };
+            if let Some(e) = r.failed() { self.failed = Some(format!("{}: {e}", s.name)); return (f, next); }
+            if right { return (f, next); }
+            if self.stop.load(Relaxed) { return (f, next); }
+            if begin.elapsed() > Duration::from_secs(60) { self.failed = Some(format!("{}: no picture at {time:.2} s", s.name)); return (f, next); }
             r.wait(Duration::from_millis(50));
         }
     }
+}
+impl Pictures for Waiting {
+    fn frame(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Arc<Frame>> { self.get(c, s, time, false).0 }
+    fn pair(&mut self, c: &Clip, s: &Source, time: f64) -> (Option<Arc<Frame>>, Option<Arc<Frame>>) { self.get(c, s, time, true) }
     fn mask(&mut self, _: &Clip, s: &Source, time: f64) -> Option<Arc<Mask>> { self.extras.mask(s, time) }
     fn steady(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Steady> { self.extras.steady(c, s, time) }
 }

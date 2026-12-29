@@ -602,3 +602,17 @@ Look {0}	Görünüm {0}
 Right-click to rename or delete	Adını değiştirmek ya da silmek için sağ tıkla
 Ready texts	Hazır yazılar
 Done	Tamam
+Appear	Belirme
+Every word moves	Her kelime hareket eder
+Fill with colour	Renkle dolma
+Follow the movement	Hareketi takip et
+Grow	Büyüme
+It is seen when the clip runs slower than normal.	Klip normalden yavaş oynarken görünür.
+Jump	Zıplama
+Mix pictures	Kareleri karıştır
+Moving captions	Hareketli altyazılar
+Moving words	Hareketli kelimeler
+Rise	Yükselme
+Smooth slow motion	Yumuşak ağır çekim
+Words at once	Aynı anda kelime
+Box behind the spoken word	Söylenen kelimenin arkasında kutu

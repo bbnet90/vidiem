@@ -521,6 +521,22 @@ fn cut(c: &mut Clip, at: f64) -> Option<Clip> {
     }
     c.words = whole.words.iter().filter(|w| w.at < l - EPS).map(|w| Word { end: w.end.min(l), ..w.clone() }).collect();
     right.words = whole.words.iter().filter(|w| w.end > l + EPS).map(|w| Word { at: round((w.at - l).max(0.0)), end: round(w.end - l), text: w.text.clone() }).collect();
+    // A title has all its words in both halves, a caption only those that are said in it
+    if !whole.caption && whole.text.as_ref().is_some_and(TextStyle::uses_words) { for x in [&mut *c, &mut right] { x.words.clear(); crate::words::settle(x); } }
+    // Each half of a caption keeps the words that are said in it
+    if whole.caption && let Some(x) = &whole.text {
+        let list: Vec<&str> = x.content.split_whitespace().collect();
+        if list.len() > 1 {
+            let spread;
+            let words = if list.len() == whole.words.len() { &whole.words } else { spread = crate::words::fit_words(&x.content, &[], whole.duration); &spread };
+            if words.len() != list.len() { return Some(right); }
+            let n = words.partition_point(|w| (w.at + w.end) / 2.0 < l).clamp(1, list.len() - 1);
+            for (half, words, texts, from) in [(&mut *c, &words[..n], &list[..n], 0.0), (&mut right, &words[n..], &list[n..], l)] {
+                if let Some(t) = &mut half.text { t.content = texts.join(" "); }
+                half.words = words.iter().map(|w| { let at = round((w.at - from).clamp(0.0, half.duration)); Word { at, end: round((w.end - from).clamp(at, half.duration)), text: w.text.clone() } }).collect();
+            }
+        }
+    }
     c.limit_fades();
     right.limit_fades();
     Some(right)
@@ -540,6 +556,27 @@ mod tests {
     fn starts(p: &Project, t: usize) -> Vec<f64> { p.tracks[t].clips.iter().map(|c| c.start).collect() }
     fn near(a: f64, b: f64) { assert!((a - b).abs() < 1e-4, "{a} is not {b}"); }
 
+    #[test] fn a_split_caption_keeps_its_words_apart() {
+        let mut p = Project::new("x", 1920, 1080, 30.0);
+        let mut t = Track::new(TrackKind::Text);
+        let mut c = Clip::new(ClipKind::Text, None);
+        (c.duration, c.caption) = (4.0, true);
+        c.text = Some(TextStyle { content: "one two three four".into(), ..Default::default() });
+        c.words = (0..4).map(|i| Word { at: i as f64, end: i as f64 + 1.0, text: "x".into() }).collect();
+        t.clips.push(c.clone());
+        p.tracks.push(t);
+        let mut plain = Clip { words: vec![], ..c.clone() };
+        let right = cut(&mut c, 2.7).unwrap();
+        let text = |c: &Clip| c.text.as_ref().unwrap().content.clone();
+        assert_eq!((text(&c), text(&right)), ("one two three".into(), "four".into()));
+        assert_eq!((c.words.len(), right.words.len(), right.words[0].at), (3, 1, 0.3));
+        // Without known times the words are shared by length
+        let right = cut(&mut plain, 2.0).unwrap();
+        assert_eq!((text(&plain), text(&right)), ("one two".into(), "three four".into()));
+        let mut title = Clip { caption: false, duration: 4.0, text: Some(TextStyle { content: "a b c".into(), highlight: Some("#ffffff".into()), ..Default::default() }), ..c.clone() };
+        let right = cut(&mut title, 2.0).unwrap();
+        assert_eq!((text(&title), title.words.len(), right.words.len()), ("a b c".into(), 3, 3));
+    }
     #[test] fn main_track_closes_gaps() {
         let (mut p, ids) = with(3);
         assert_eq!(starts(&p, 0), [0.0, 10.0, 20.0]);

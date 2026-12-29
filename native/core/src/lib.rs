@@ -6,3 +6,4 @@ pub mod model;
 pub mod looks;
 pub mod ready;
 pub mod tone;
+pub mod words;

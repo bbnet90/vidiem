@@ -7,7 +7,7 @@ use egui::{Align, Key};
 use vidiem_core::model::{Area, Id, Shadow, Shape, TextStyle};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use vidiem_core::{captions::*, model::*, ready::TITLES};
+use vidiem_core::{captions::*, model::*, words::*, ready::TITLES};
 
 const PLACE: &str = "https://openrouter.ai/api/v1/audio/transcriptions";
 const MODELS: [&str; 3] = ["openai/whisper-large-v3-turbo", "openai/whisper-large-v3", "openai/whisper-1"];
@@ -84,6 +84,7 @@ impl App {
                 let mut c = Clip::new(ClipKind::Text, None);
                 (c.start, c.duration, c.caption, c.transform, c.words) = (a, round(q.end - a), true, place, cue_words(q));
                 c.text = Some(TextStyle { content: q.text.clone(), ..style.clone() });
+                settle(&mut c);
                 end = c.end();
                 tr.clips.push(c);
             }
@@ -91,6 +92,35 @@ impl App {
             p.tracks.insert(at, tr);
             p.changed = now_ms();
         });
+    }
+    /// Cards in which the words move while the mouse is over them
+    fn caption_looks(&mut self, ui: &mut Ui) {
+        ui.scope(|ui| { ui.set_width(ui.available_width() - 8.0); crate::bin::grid(ui, CAPTIONS, 84.0, |ui, r, a, k| {
+            crate::bin::plate(ui, r, &a, false);
+            let q = Rect::from_min_max(r.min + vec2(1.0, 1.0), pos2(r.right() - 1.0, r.bottom() - 22.0));
+            ui.painter().rect_filled(q, 6.0, Color32::from_rgb(0x3a, 0x44, 0x50));
+            // In steps, so that every picture is drawn only once
+            const STEPS: usize = 48;
+            let n = if a.hovered() { ui.ctx().request_repaint(); (ui.input(|i| i.time) * 20.0) as usize % STEPS } else { 14 };
+            let id = egui::Id::new(("moving", k.id, n, turkish()));
+            let pic: TextureHandle = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| {
+                let (s, _) = (k.make)();
+                let few = s.at_once == 1;
+                let mut s = TextStyle { content: t("Every word moves").into(), size: if few { 0.3 } else { 0.17 }, max_width: 0.8, ..s };
+                let w = fit_words(&s.content, &[], 2.2);
+                let p = part(&s, &w, n as f64 / 20.0);
+                s.content = p.text;
+                let g = vidiem_engine::text::title(&s, 380.0, 216.0, 1.0, vidiem_engine::text::Moment { letters: usize::MAX, said: p.said, step: p.step as f32 });
+                let h = ui.ctx().load_texture("moving", ColorImage::from_rgba_premultiplied([g.width as usize, g.height as usize], &g.data), TextureOptions::LINEAR);
+                ui.ctx().data_mut(|d| d.insert_temp(id, h.clone()));
+                h
+            });
+            let z = q.width() / 380.0;
+            ui.painter().with_clip_rect(q.intersect(ui.clip_rect())).image(pic.id(), Rect::from_center_size(q.center(), pic.size_vec2() * z), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            crate::bin::caption(ui, r, pick(k.name, k.turkish));
+            a.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, pick(k.name, k.turkish)));
+            if a.clicked() { let (s, y) = (k.make)(); self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { dress(c, &s, Some(y)); } p.changed = now_ms(); }); }
+        }, |k| k.id.into()); });
     }
     pub fn caption_panel(&mut self, ui: &mut Ui) {
         ui.heading(t("Captions"));
@@ -129,6 +159,8 @@ impl App {
         let list: Vec<(Id, f64, String)> = self.p.clips().filter(|c| c.caption).map(|c| (c.id.clone(), c.start, c.text.as_ref().map_or(String::new(), |t| t.content.clone()))).collect();
         if list.is_empty() { return; }
         ui.separator();
+        head(ui, t("Moving captions"));
+        self.caption_looks(ui);
         head(ui, t("Look of all captions"));
         ui.horizontal_wrapped(|ui| for k in TITLES.iter().take(14) {
             if ui.small_button(pick(k.name, k.turkish)).clicked() {
@@ -138,12 +170,12 @@ impl App {
         });
         let word = self.p.clips().filter(|c| c.caption).any(|c| c.text.as_ref().is_some_and(|t| t.highlight.is_some()));
         let mut on = word;
-        if switch(ui, t("Colour the spoken word"), &mut on).changed() { self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { if let Some(x) = &mut c.text { x.highlight = on.then(|| "#f2a33a".into()); } } p.changed = now_ms(); }); }
+        if switch(ui, t("Colour the spoken word"), &mut on).changed() { self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { if let Some(x) = &mut c.text { x.highlight = on.then(|| "#f2a33a".into()); } settle(c); } p.changed = now_ms(); }); }
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 90.0) / 2.0;
             ui.add(TextEdit::singleline(&mut self.captions.find).hint_text(t("Find")).desired_width(w));
             ui.add(TextEdit::singleline(&mut self.captions.put).hint_text(t("Replace with")).desired_width(w));
-            if ui.add_enabled(!self.captions.find.is_empty(), Button::new(t("Replace"))).clicked() { let (a, b) = (self.captions.find.clone(), self.captions.put.clone()); self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { if let Some(x) = &mut c.text && x.content.contains(&a) { x.content = x.content.replace(&a, &b); c.words.clear(); } } p.changed = now_ms(); }); }
+            if ui.add_enabled(!self.captions.find.is_empty(), Button::new(t("Replace"))).clicked() { let (a, b) = (self.captions.find.clone(), self.captions.put.clone()); self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { if let Some(x) = &c.text && x.content.contains(&a) { let n = x.content.replace(&a, &b); retext(c, &n); } } p.changed = now_ms(); }); }
         });
         let now = self.time();
         for (id, at, mut text) in list {
@@ -151,7 +183,7 @@ impl App {
             ui.horizontal(|ui| {
                 if ui.add(Label::new(RichText::new(short(at)).monospace().size(11.0).color(if on { AMBER } else { DIM })).sense(Sense::click())).clicked() { self.seek(at + 0.01); self.sel = vec![id.clone()]; }
                 let a = ui.add(TextEdit::multiline(&mut text).desired_rows(1).desired_width(ui.available_width()));
-                if a.changed() { self.edit(Some(&format!("caption {id}")), |p| p.update(std::slice::from_ref(&id), |c| { if let Some(x) = &mut c.text { x.content = text.clone(); } c.words.clear(); })); }
+                if a.changed() { self.edit(Some(&format!("caption {id}")), |p| p.update(std::slice::from_ref(&id), |c| retext(c, &text))); }
                 if a.lost_focus() { self.stop_run(); }
             });
         }

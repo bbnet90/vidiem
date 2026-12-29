@@ -232,12 +232,31 @@ pub struct TextStyle {
     /// colour of the word that is being said
     #[serde(skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,
+    /// How the words move while they are said
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub motion: Option<WordMotion>,
+    /// colour of a box behind the word that is being said
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plate: Option<String>,
+    /// How many words are seen at once; 0 for all
+    #[serde(skip_serializing_if = "none_at_once")]
+    pub at_once: u8,
+}
+fn none_at_once(n: &u8) -> bool { *n == 0 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WordMotion { /** The spoken word is larger */ Grow, /** It jumps */ Jump, /** Words come when they are said */ Appear, /** They come with a bounce */ Pop, /** They come from below */ Rise, /** The colour runs through the word */ Fill }
+impl WordMotion {
+    /// Seconds one word moves; None for as long as it is said
+    pub fn length(self) -> Option<f64> { match self { Self::Grow => Some(0.12), Self::Jump => Some(0.3), Self::Appear => Some(0.12), Self::Pop => Some(0.24), Self::Rise => Some(0.2), Self::Fill => None } }
+    /// Words that were not said yet are not seen
+    pub fn hides(self) -> bool { matches!(self, Self::Appear | Self::Pop | Self::Rise) }
 }
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
             content: String::new(), font: "Inter".into(), size: 0.08, colour: "#ffffff".into(), bold: true, italic: false, align: Align::Center,
-            line_height: 1.2, letter_spacing: 0.0, outline: None, shadow: None, back: None, max_width: 0.9, highlight: None,
+            line_height: 1.2, letter_spacing: 0.0, outline: None, shadow: None, back: None, max_width: 0.9, highlight: None, motion: None, plate: None, at_once: 0,
         }
     }
 }
@@ -259,6 +278,10 @@ pub struct Effect { pub id: String, pub amount: f32 }
 /// How fast the source runs at a second of the source. Between two points the speed changes evenly; outside them it stays.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SpeedPoint { pub at: f64, pub speed: f64 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Smooth { /** Two pictures are mixed */ Mix, /** What moves is moved along */ Flow }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -283,6 +306,9 @@ pub struct Clip {
     /// Multiplied with `speed`
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub curve: Vec<SpeedPoint>,
+    /// New pictures between those of the file when it runs slower
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<Smooth>,
     #[serde(default, skip_serializing_if = "no")]
     pub reverse: bool,
     #[serde(default = "one")]
@@ -471,6 +497,8 @@ impl Project {
                 c.curve.retain(|q| q.at.is_finite() && q.speed.is_finite());
                 for v in &mut c.equal { *v = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }; }
                 if let Some(x) = &mut c.tone { x.repair(); }
+                c.words.retain(|w| w.at.is_finite() && w.end.is_finite());
+                c.words.sort_by(|a, b| a.at.total_cmp(&b.at));
                 for a in &mut c.areas { let l = std::mem::take(&mut a.path); a.follow(l); }
                 for q in &mut c.curve { q.speed = q.speed.clamp(0.1, 10.0); }
                 c.curve.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -507,7 +535,7 @@ impl Clip {
             id: new_id(), kind, source: source.map(|s| s.id.clone()), name: source.map(|s| s.name.clone()).unwrap_or_default(), start: 0.0, duration: round(duration), input: 0.0, speed: 1.0,
             curve: vec![], reverse: false, volume: 1.0, fade_in: 0.0, fade_out: 0.0, muted: false, pitch: false, duck: None, clean: None, equal: [0.0; 3], voice: None, opacity: 1.0, transform: Transform::default(), crop: None,
             fit: Fit::Contain, blur_back: false, blend: Blend::Normal, colour: Colour::default(), filter: None, tone: None, chroma: None, areas: vec![], effects: vec![], anim_in: None, anim_out: None, transition: None,
-            keys: BTreeMap::new(), text: None, shape: None, words: vec![], caption: false, cutout: false, steady: 0.0, group: None, off: false,
+            keys: BTreeMap::new(), text: None, shape: None, words: vec![], caption: false, cutout: false, smooth: None, steady: 0.0, group: None, off: false,
         }
     }
     pub fn end(&self) -> f64 { round(self.start + self.duration) }

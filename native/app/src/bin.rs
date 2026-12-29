@@ -11,7 +11,7 @@ const TABS: [(Tab, &str, &str); 8] = [(Tab::Media, i::FILM, "Media"), (Tab::Audi
 const CELL: f32 = 104.0;
 
 /// Cards that fill the width evenly
-fn grid<T>(ui: &mut Ui, list: &[T], tall: f32, mut card: impl FnMut(&mut Ui, Rect, Response, &T), id: impl Fn(&T) -> String) {
+pub fn grid<T>(ui: &mut Ui, list: &[T], tall: f32, mut card: impl FnMut(&mut Ui, Rect, Response, &T), id: impl Fn(&T) -> String) {
     let w = ui.available_width();
     let n = ((w + 8.0) / (CELL + 8.0)).floor().max(1.0) as usize;
     let cell = (w - 8.0 * (n as f32 - 1.0)) / n as f32;
@@ -26,8 +26,8 @@ fn grid<T>(ui: &mut Ui, list: &[T], tall: f32, mut card: impl FnMut(&mut Ui, Rec
         });
     }
 }
-fn plate(ui: &Ui, r: Rect, a: &Response, on: bool) { ui.painter().rect(r, 7.0, RAISED, Stroke::new(if on || a.has_focus() { 1.5 } else { 1.0 }, if on || a.has_focus() { AMBER } else if a.hovered() { DIM } else { LINE }), StrokeKind::Inside); }
-fn caption(ui: &Ui, r: Rect, name: &str) { ui.painter().with_clip_rect(r.shrink2(vec2(6.0, 0.0)).intersect(ui.clip_rect())).text(pos2(r.left() + 7.0, r.bottom() - 11.0), Align2::LEFT_CENTER, name, FontId::proportional(11.5), TEXT); }
+pub fn plate(ui: &Ui, r: Rect, a: &Response, on: bool) { ui.painter().rect(r, 7.0, RAISED, Stroke::new(if on || a.has_focus() { 1.5 } else { 1.0 }, if on || a.has_focus() { AMBER } else if a.hovered() { DIM } else { LINE }), StrokeKind::Inside); }
+pub fn caption(ui: &Ui, r: Rect, name: &str) { ui.painter().with_clip_rect(r.shrink2(vec2(6.0, 0.0)).intersect(ui.clip_rect())).text(pos2(r.left() + 7.0, r.bottom() - 11.0), Align2::LEFT_CENTER, name, FontId::proportional(11.5), TEXT); }
 
 impl App {
     pub fn bin(&mut self, ui: &mut Ui) {
@@ -139,7 +139,7 @@ impl App {
                     let (style, ..) = (k.make)();
                     let size = 0.26 / style.content.lines().count().max(1) as f32;
                     let s = TextStyle { size, max_width: 3.0, ..style };
-                    let g = vidiem_engine::text::title(&s, &[], 560.0, 315.0, 1.0, vidiem_engine::text::Moment { letters: usize::MAX, said: 1 });
+                    let g = vidiem_engine::text::title(&s, 560.0, 315.0, 1.0, vidiem_engine::text::Moment { letters: usize::MAX, said: 1, step: 1.0 });
                     let t = ui.ctx().load_texture("title", ColorImage::from_rgba_premultiplied([g.width as usize, g.height as usize], &g.data), TextureOptions::LINEAR);
                     ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
                     t
@@ -229,7 +229,7 @@ impl App {
         };
         let mut c = Clip::new(ClipKind::Image, None);
         make(&mut c);
-        let layer = vidiem_engine::compositor::Layer { picture: Some(vidiem_engine::compositor::Picture::Raster(raster.clone())), clip: std::sync::Arc::new(c), transform: Transform::default(), opacity: 1.0, into: 1.0, out: 1.0, aspect: None, cutout: None, steady: None };
+        let layer = vidiem_engine::compositor::Layer { picture: Some(vidiem_engine::compositor::Picture::Raster(raster.clone())), clip: std::sync::Arc::new(c), transform: Transform::default(), opacity: 1.0, into: 1.0, out: 1.0, aspect: None, cutout: None, steady: None, between: None };
         let (w, h) = (raster.width & !1, raster.height & !1);
         let t = self.preview.compositor.draw(&[vidiem_engine::compositor::Item::One(layer)], w.max(16), h.max(16), [0.0, 0.0, 0.0, 1.0], 1.3);
         let d = self.preview.compositor.read(&t);

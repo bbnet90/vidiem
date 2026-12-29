@@ -330,6 +330,11 @@ impl App {
         dim(ui, &format!("{}: {}", t("Duration"), clock(c.duration)));
         let (mut b, mut p) = (c.reverse, c.pitch);
         if switch(ui, t("Play backwards"), &mut b).changed() { self.retime_all(now, "", |c| c.reverse = b); }
+        if c.kind == ClipKind::Video {
+            let mut k = c.smooth;
+            if choice(ui, "smooth", t("Smooth slow motion"), &mut k, &[(None, t("Off")), (Some(Smooth::Mix), t("Mix pictures")), (Some(Smooth::Flow), t("Follow the movement"))]) { self.once(|c| if c.kind == ClipKind::Video { c.smooth = k; }); }
+            if k.is_some() && c.curve.is_empty() && c.speed >= 1.0 { dim(ui, t("It is seen when the clip runs slower than normal.")); }
+        }
         if switch(ui, t("The pitch follows the speed"), &mut p).changed() { self.once(|c| c.pitch = p); }
         head(ui, t("Speed curve"));
         let ready: [(&str, &[(f64, f64)]); 7] = [("None", &[]), ("Montage", &[(0.0, 1.0), (0.25, 3.0), (0.5, 0.5), (0.75, 3.0), (1.0, 1.0)]), ("Hero", &[(0.0, 2.0), (0.35, 2.0), (0.45, 0.35), (0.65, 0.35), (0.75, 2.0), (1.0, 2.0)]), ("Bullet", &[(0.0, 4.0), (0.4, 4.0), (0.5, 0.3), (0.6, 4.0), (1.0, 4.0)]), ("Jump cut", &[(0.0, 1.0), (0.4, 1.0), (0.5, 5.0), (0.6, 1.0), (1.0, 1.0)]), ("Rush in", &[(0.0, 5.0), (0.5, 1.0), (1.0, 1.0)]), ("Rush out", &[(0.0, 1.0), (0.5, 1.0), (1.0, 5.0)])];
@@ -384,7 +389,7 @@ impl App {
         let mut words = s.content.clone();
         let a = ui.add(TextEdit::multiline(&mut words).desired_rows(3).desired_width(f32::INFINITY).font(FontId::proportional(15.0)).id(egui::Id::new("words")));
         if std::mem::take(&mut self.edit_text) { a.request_focus(); let mut st = text_edit::TextEditState::load(ui.ctx(), a.id).unwrap_or_default(); st.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(words.chars().count())))); st.store(ui.ctx(), a.id); }
-        if a.changed() { let id = c.id.clone(); self.edit(Some("words"), |p| p.update(&[id], |c| { if let Some(x) = &mut c.text { x.content = words.clone(); } c.words.clear(); })); }
+        if a.changed() { let id = c.id.clone(); self.edit(Some("words"), |p| p.update(&[id], |c| vidiem_core::words::retext(c, &words))); }
         if a.lost_focus() { self.stop_run(); }
         if self.fonts.is_empty() { self.fonts = vidiem_engine::text::families(); }
         ui.horizontal(|ui| {
@@ -422,10 +427,23 @@ impl App {
             let mut h = o.colour.clone(); let r = colour_row(ui, t("Colour"), &mut h); self.styled(r, "box colour", |x| if let Some(o) = &mut x.back { o.colour = h.clone(); });
             for (k, (n, v)) in [("Room around", o.padding), ("Round corners", o.radius)].into_iter().enumerate() { let mut v = v as f64; let r = slide(ui, t(n), &mut v, 0.0..=1.2, [0.35, 0.25][k], 100.0, ""); self.styled(r, &format!("box {n}"), |x| if let Some(o) = &mut x.back { *[&mut o.padding, &mut o.radius][k] = v as f32; }); }
         }
-        if !c.words.is_empty() { let mut on = s.highlight.is_some(); if switch(ui, t("Colour the spoken word"), &mut on).changed() { self.style(|x| x.highlight = on.then(|| "#f2a33a".into())); } if let Some(k) = &s.highlight { let mut h = k.clone(); let r = colour_row(ui, t("Colour"), &mut h); self.styled(r, "highlight", |x| x.highlight = Some(h.clone())); } }
-        if c.caption && ui.button(t("Use this look for all captions")).clicked() { let tf = c.transform; self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { c.transform = tf; if let Some(x) = &mut c.text { *x = TextStyle { content: std::mem::take(&mut x.content), ..s.clone() }; } } p.changed = now_ms(); }); }
+        head(ui, t("Moving words"));
+        let mut m = s.motion;
+        if choice(ui, "word motion", t("Motion"), &mut m, &[(None, t("None")), (Some(WordMotion::Grow), t("Grow")), (Some(WordMotion::Jump), t("Jump")), (Some(WordMotion::Appear), t("Appear")), (Some(WordMotion::Pop), t("Pop")), (Some(WordMotion::Rise), t("Rise")), (Some(WordMotion::Fill), t("Fill with colour"))]) {
+            // Without a colour nothing would be seen of the filling
+            self.style(|x| { x.motion = m; if m == Some(WordMotion::Fill) && x.highlight.is_none() { x.highlight = Some("#f2a33a".into()); } });
+        }
+        let mut n = s.at_once;
+        if choice(ui, "at once", t("Words at once"), &mut n, &[(0, t("All")), (1, "1"), (2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6")]) { self.style(|x| x.at_once = n); }
+        for (n, now, first) in [("Colour the spoken word", &s.highlight, "#f2a33a"), ("Box behind the spoken word", &s.plate, "#7a4dff")] {
+            let lit = first == "#f2a33a";
+            let mut on = now.is_some();
+            if switch(ui, t(n), &mut on).changed() { self.style(|x| *if lit { &mut x.highlight } else { &mut x.plate } = on.then(|| first.into())); }
+            if let Some(k) = now { let mut h = k.clone(); let r = colour_row(ui, t("Colour"), &mut h); self.styled(r, n, |x| *if lit { &mut x.highlight } else { &mut x.plate } = Some(h.clone())); }
+        }
+        if c.caption && ui.button(t("Use this look for all captions")).clicked() { let tf = c.transform; self.edit(None, |p| { for c in p.tracks.iter_mut().flat_map(|t| &mut t.clips).filter(|c| c.caption) { c.transform = tf; if let Some(x) = &mut c.text { *x = TextStyle { content: std::mem::take(&mut x.content), ..s.clone() }; } vidiem_core::words::settle(c); } p.changed = now_ms(); }); }
     }
-    fn style(&mut self, f: impl Fn(&mut TextStyle)) { self.once(|c| if let Some(x) = &mut c.text { f(x); }); }
+    fn style(&mut self, f: impl Fn(&mut TextStyle)) { self.once(|c| { if let Some(x) = &mut c.text { f(x); } vidiem_core::words::settle(c); }); }
     fn styled(&mut self, r: Turned, name: &str, f: impl Fn(&mut TextStyle)) { self.all(r, name, |c| if let Some(x) = &mut c.text { f(x); }); }
     fn shape(&mut self, ui: &mut Ui, c: &Clip) {
         let Some(s) = c.shape.clone() else { return };

@@ -41,6 +41,14 @@ impl Pictures for Live {
         self.exact &= right;
         f
     }
+    fn pair(&mut self, c: &Clip, s: &Source, time: f64) -> (Option<Arc<Frame>>, Option<Arc<Frame>>) {
+        let v = self.rate;
+        let r = self.reader(c, s);
+        let (a, b, right) = r.pair(time, v);
+        if let Some(e) = r.failed() { let e = format!("{}: {e}", s.name); if !self.failed.contains(&e) { self.failed.push(e); } }
+        self.exact &= right;
+        (a, b)
+    }
     fn mask(&mut self, _: &Clip, s: &Source, time: f64) -> Option<Arc<Mask>> { self.extras.mask(s, time) }
     fn steady(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Steady> { self.extras.steady(c, s, time) }
 }
@@ -74,6 +82,7 @@ impl Preview {
 struct Speeds<'a> { live: &'a mut Live, project: &'a Project, time: f64, rate: f64 }
 impl Pictures for Speeds<'_> {
     fn frame(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Arc<Frame>> { let _ = self.project; self.live.rate = speed(c, self.time, self.rate); self.live.frame(c, s, time) }
+    fn pair(&mut self, c: &Clip, s: &Source, time: f64) -> (Option<Arc<Frame>>, Option<Arc<Frame>>) { self.live.rate = speed(c, self.time, self.rate); self.live.pair(c, s, time) }
     fn mask(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Arc<Mask>> { self.live.mask(c, s, time) }
     fn steady(&mut self, c: &Clip, s: &Source, time: f64) -> Option<Steady> { self.live.steady(c, s, time) }
 }

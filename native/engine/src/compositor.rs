@@ -8,6 +8,8 @@ use vidiem_core::model::*;
 use vidiem_core::tone::{self, Tone};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Ways need numbers below 0 and small steps
+const WAY: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const MAX_SLOTS: u64 = 1024;
 
 /// A picture drawn by the processor: titles and shapes. Colours are multiplied with alpha.
@@ -15,15 +17,16 @@ pub struct Raster { pub width: u32, pub height: u32, /** Parts of the picture he
 /// What stays when the background is taken away: 0-255 for every place of the upright source
 pub struct Mask { pub width: u32, pub height: u32, pub data: Vec<u8> }
 #[derive(Clone)]
-pub enum Picture { Frame(Arc<Frame>), Raster(Arc<Raster>) }
+pub enum Picture { Frame(Arc<Frame>), Raster(Arc<Raster>), /** Made on the card, upright */ Drawn(Arc<Target>) }
 impl Picture {
-    fn place(&self) -> usize { match self { Self::Frame(f) => Arc::as_ptr(f) as usize, Self::Raster(r) => Arc::as_ptr(r) as usize } }
+    fn place(&self) -> usize { match self { Self::Frame(f) => Arc::as_ptr(f) as usize, Self::Raster(r) => Arc::as_ptr(r) as usize, Self::Drawn(t) => Arc::as_ptr(t) as usize } }
     /// Size when it stands upright
     pub fn size(&self) -> (u32, u32) {
         match self {
             Self::Frame(f) if f.turn % 180 == 90 => (f.height(), f.width()),
             Self::Frame(f) => (f.width(), f.height()),
             Self::Raster(r) => (r.width, r.height),
+            Self::Drawn(t) => (t.width, t.height),
         }
     }
 }
@@ -47,7 +50,11 @@ pub struct Layer {
     pub aspect: Option<f32>,
     pub cutout: Option<Arc<Mask>>,
     pub steady: Option<Steady>,
+    /// A moment between two pictures of the file
+    pub between: Option<Between>,
 }
+#[derive(Clone)]
+pub struct Between { pub next: Picture, /** 0-1 on the way to it */ pub at: f32, pub flow: bool }
 pub enum Item { One(Layer), Pair { from: Option<Layer>, to: Option<Layer>, name: TransitionName, progress: f32 } }
 
 #[repr(C)]
@@ -60,6 +67,11 @@ struct Post { mode: u32, count: u32, amount: f32, time: f32, size: [f32; 2], a: 
 struct Uploaded { place: usize, /** Keeps the memory from being given to another picture */ _hold: Picture, textures: Vec<wgpu::Texture>, views: Vec<wgpu::TextureView>, used: u64 }
 /// Curves, single colours and the colour table of a clip as one small cube
 struct Baked { of: Box<Tone>, view: wgpu::TextureView, used: u64 }
+/// A picture of a clip on the card, and smaller ones to search in
+struct Step { of: Picture, size: (u32, u32), full: T, small: Vec<T> }
+#[derive(Default)]
+struct Moving { steps: Vec<Step>, last: Option<(usize, usize, f32, bool, T)>, used: u64 }
+struct FlowPipes { search: wgpu::RenderPipeline, calm: wgpu::RenderPipeline, weave: wgpu::RenderPipeline }
 struct UploadedMask { place: usize, _hold: Arc<Mask>, texture: wgpu::Texture, view: wgpu::TextureView, used: u64 }
 
 pub struct Target { pub texture: wgpu::Texture, pub view: wgpu::TextureView, pub width: u32, pub height: u32 }
@@ -71,6 +83,9 @@ pub struct Compositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipes: Pipes,
+    flow: FlowPipes,
+    flow_layout: wgpu::BindGroupLayout,
+    moving: HashMap<Id, Moving>,
     layer_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -217,19 +232,24 @@ impl Compositor {
         let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &[data(size_of::<Post>()), tex(1), tex(2), smp(3)] });
         let picture = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("picture"), source: wgpu::ShaderSource::Wgsl(include_str!("picture.wgsl").into()) });
         let post = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(concat!(include_str!("post.wgsl"), include_str!("effects.wgsl")).into()) });
-        let pipe = |module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, vs: &str, fs: &str, over: bool| {
+        let pipe_for = |module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, vs: &str, fs: &str, over: bool, format: wgpu::TextureFormat| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs), layout: Some(&layout),
                 vertex: wgpu::VertexState { module, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
                 primitive: wgpu::PrimitiveState { topology: if vs == "vs" { wgpu::PrimitiveTopology::TriangleStrip } else { wgpu::PrimitiveTopology::TriangleList }, ..Default::default() },
                 depth_stencil: None, multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState { module, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: over.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+                fragment: Some(wgpu::FragmentState { module, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: over.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
                 multiview_mask: None, cache: None,
             })
         };
+        let pipe = |module: &wgpu::ShaderModule, layout: &wgpu::BindGroupLayout, vs: &str, fs: &str, over: bool| pipe_for(module, layout, vs, fs, over, FORMAT);
         let p = |fs: &str| pipe(&post, &post_layout, "quad", fs, false);
         let pipes = Pipes { layer: pipe(&picture, &layer_layout, "vs", "fs", true), copy: p("copy"), over: pipe(&post, &post_layout, "quad", "copy", true), half: p("half"), blur: p("blur"), sharpen: p("sharpen"), area: p("area"), blend: p("blend"), effect: p("effect"), transition: p("transition") };
+        let flow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("flow"), entries: &[data(size_of::<Post>()), tex(1), tex(2), tex(3), smp(4)] });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("flow"), source: wgpu::ShaderSource::Wgsl(include_str!("flow.wgsl").into()) });
+        let f = |fs: &str, format| pipe_for(&module, &flow_layout, "quad", fs, false, format);
+        let flow = FlowPipes { search: f("search", WAY), calm: f("calm", WAY), weave: f("weave", FORMAT) };
         let step = (size_of::<LayerData>().max(size_of::<Post>()) as u64).next_multiple_of(device.limits().min_uniform_buffer_offset_alignment as u64);
         let one = |v: [u8; 4]| {
             let t = device.create_texture(&texture(1, 1, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST));
@@ -238,7 +258,7 @@ impl Compositor {
         };
         let no_table = cube_view(device, queue, &Lut::plain(2));
         Self {
-            pipes, layer_layout, post_layout, step, bytes: vec![], slots: 0,
+            pipes, flow, flow_layout, moving: HashMap::new(), layer_layout, post_layout, step, bytes: vec![], slots: 0,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             data: device.create_buffer(&wgpu::BufferDescriptor { label: Some("data"), size: step * MAX_SLOTS, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             pictures: HashMap::new(), masks: HashMap::new(), tables: HashMap::new(), no_table, spare: vec![], empty: one([0; 4]), white: one([255; 4]), count: 0,
@@ -246,9 +266,10 @@ impl Compositor {
         }
     }
 
-    fn target(&mut self, w: u32, h: u32) -> T {
-        if let Some(i) = self.spare.iter().position(|t| t.width == w && t.height == h && Arc::strong_count(t) == 1) { return self.spare[i].clone(); }
-        let texture = self.device.create_texture(&texture(w, h, FORMAT, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC));
+    fn target(&mut self, w: u32, h: u32) -> T { self.target_of(w, h, FORMAT) }
+    fn target_of(&mut self, w: u32, h: u32, format: wgpu::TextureFormat) -> T {
+        if let Some(i) = self.spare.iter().position(|t| t.width == w && t.height == h && t.texture.format() == format && Arc::strong_count(t) == 1) { return self.spare[i].clone(); }
+        let texture = self.device.create_texture(&texture(w, h, format, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC));
         let t = Arc::new(Target { view: texture.create_view(&Default::default()), texture, width: w, height: h });
         self.spare.push(t.clone());
         t
@@ -297,6 +318,7 @@ impl Compositor {
         if let Some(u) = self.pictures.get_mut(key) && u.place == place { u.used = self.count; return; }
         let mut wanted: Vec<(u32, u32, wgpu::TextureFormat)> = vec![];
         match p {
+            Picture::Drawn(_) => return,
             Picture::Raster(r) => wanted.push((r.width, r.height, FORMAT)),
             Picture::Frame(f) => for i in 0..f.planes() {
                 let q = f.plane(i);
@@ -308,6 +330,7 @@ impl Compositor {
         let textures = old.map(|u| u.textures).unwrap_or_else(|| wanted.iter().map(|&(w, h, f)| self.device.create_texture(&texture(w, h, f, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST))).collect());
         let write = |t: &wgpu::Texture, data: &[u8], stride: usize| self.queue.write_texture(t.as_image_copy(), data, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride as u32), rows_per_image: None }, t.size());
         match p {
+            Picture::Drawn(_) => {}
             Picture::Raster(r) => write(&textures[0], &r.data, r.width as usize * 4),
             Picture::Frame(f) => for (i, t) in textures.iter().enumerate() {
                 let q = f.plane(i);
@@ -362,6 +385,7 @@ impl Compositor {
                 d.v[2] = f.width() as f32;
                 d.v[3] = f.height() as f32;
             }
+            (Some(Picture::Drawn(t)), _) => { d.a[2] = 3.0; d.v[2] = t.width as f32; d.v[3] = t.height as f32; }
             _ => return,
         }
         d.c2[3] = turned as f32;
@@ -385,7 +409,8 @@ impl Compositor {
         if below.is_none() && let Some(p) = &l.picture { self.upload(&l.clip.id, p); }
         let at = self.slot(&d);
         let views = self.pictures.get(&l.clip.id).map(|u| &u.views);
-        let v = |i: usize| match below { Some(t) if i == 0 => &t.view, Some(_) => &self.empty, None => views.and_then(|v| v.get(i)).unwrap_or(&self.empty) };
+        let drawn = if let (Some(Picture::Drawn(t)), None) = (&l.picture, below) { Some(t) } else { below };
+        let v = |i: usize| match drawn { Some(t) if i == 0 => &t.view, Some(_) => &self.empty, None => views.and_then(|v| v.get(i)).unwrap_or(&self.empty) };
         let mask = if l.cutout.is_some() { self.masks.get(&l.clip.id).map_or(&self.white, |m| &m.view) } else { &self.white };
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.layer_layout, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.data, offset: 0, size: wgpu::BufferSize::new(size_of::<LayerData>() as u64) }) },
@@ -402,12 +427,87 @@ impl Compositor {
         r.draw(0..4, 0..1);
     }
 
+    fn flow_pass(&mut self, e: &mut wgpu::CommandEncoder, pipe: fn(&FlowPipes) -> &wgpu::RenderPipeline, a: &T, b: &T, way: Option<&T>, to: &T, d: Post) {
+        let at = self.slot(&d);
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.flow_layout, entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &self.data, offset: 0, size: wgpu::BufferSize::new(size_of::<Post>() as u64) }) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&a.view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&b.view) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(way.map_or(&self.empty, |w| &w.view)) },
+            wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+        ] });
+        let mut r = begin(e, &to.view, Some(wgpu::Color::TRANSPARENT));
+        r.set_pipeline(pipe(&self.flow));
+        r.set_bind_group(0, &group, &[at]);
+        r.draw(0..3, 0..1);
+    }
+    /// The picture between two pictures of the file, upright and with plain colours
+    fn between(&mut self, e: &mut wgpu::CommandEncoder, l: &Layer, seen: u32, time: f64) -> Option<T> {
+        let b = l.between.as_ref()?;
+        let first = l.picture.as_ref()?;
+        // Not larger than it is shown, in steps, so that a zoom does not begin anew all the time
+        let (w, h) = l.size();
+        let zoom = 2f64.powf((l.transform.scale.max(1.0).log2() * 2.0).ceil() / 2.0);
+        let k = (seen as f64 * zoom / w.max(h)).min(1.0);
+        let size = (((w * k).round() as u32).max(2), ((h * k).round() as u32).max(2));
+        let mut m = self.moving.remove(&l.clip.id).unwrap_or_default();
+        m.used = self.count;
+        let key = (first.place(), b.next.place(), b.at, b.flow);
+        if let Some((x, y, at, flow, t)) = &m.last && (*x, *y, *at, *flow) == key && (t.width, t.height) == size { let t = t.clone(); self.moving.insert(l.clip.id.clone(), m); return Some(t); }
+        m.steps.retain(|s| s.size == size && (s.of.place() == key.0 || s.of.place() == key.1));
+        for (n, p) in [first, &b.next].into_iter().enumerate() {
+            if m.steps.iter().any(|s| s.of.place() == p.place()) { continue; }
+            // Both may be new in the same draw, so each has its own place on the card
+            let clip = Clip { id: format!("{}#{n}", l.clip.id), ..Clip::new(ClipKind::Video, None) };
+            let plain = Layer { picture: Some(p.clone()), clip: Arc::new(clip), transform: Transform::default(), opacity: 1.0, into: 1.0, out: 1.0, aspect: None, cutout: None, steady: None, between: None };
+            let full = self.target(size.0, size.1);
+            let (fw, fh) = (size.0 as f64, size.1 as f64);
+            self.draw_layer(e, &plain, [fw, 0.0, 0.0, fh, fw / 2.0, fh / 2.0], &Grade::new(&Colour::default(), None), 1.0, None, &full, true, time);
+            m.steps.push(Step { of: p.clone(), size, full, small: vec![] });
+        }
+        if b.flow { for i in 0..m.steps.len() { if m.steps[i].small.is_empty() {
+            let mut t = m.steps[i].full.clone();
+            let mut list = vec![];
+            loop {
+                if t.width.max(t.height) <= 480 { list.push(t.clone()); }
+                if t.width.min(t.height) < 20 || list.len() >= 7 { if list.is_empty() { list.push(t); } break; }
+                let half = self.target(t.width.div_ceil(2), t.height.div_ceil(2));
+                self.pass(e, |p| &p.half, &t.view, None, &half, Post { a: [1.0 / t.width as f32, 1.0 / t.height as f32], ..Default::default() }, false);
+                t = half;
+            }
+            m.steps[i].small = list;
+        } } }
+        let step = |place: usize| m.steps.iter().find(|s| s.of.place() == place);
+        let (one, two) = (step(key.0)?, step(key.1)?);
+        let mut way: Option<T> = None;
+        if b.flow {
+            let n = one.small.len().min(two.small.len());
+            for i in (0..n).rev() {
+                let (a, c) = (&one.small[i], &two.small[i]);
+                let size = [a.width as f32, a.height as f32];
+                let found = self.target_of(a.width, a.height, WAY);
+                let coarse = way.as_ref().map_or([0.0; 2], |w| [1.0 / w.width as f32, 1.0 / w.height as f32]);
+                self.flow_pass(e, |p| &p.search, a, c, way.as_ref(), &found, Post { mode: if way.is_none() { 0 } else if i == 0 { 2 } else { 1 }, amount: b.at, size, a: coarse, ..Default::default() });
+                let calm = self.target_of(a.width, a.height, WAY);
+                self.flow_pass(e, |p| &p.calm, a, c, Some(&found), &calm, Post { size, ..Default::default() });
+                way = Some(calm);
+            }
+        }
+        let out = self.target(size.0, size.1);
+        self.flow_pass(e, |p| &p.weave, &one.full, &two.full, way.as_ref(), &out, Post { mode: way.is_some() as u32, amount: b.at, size: [size.0 as f32, size.1 as f32], ..Default::default() });
+        m.last = Some((key.0, key.1, key.2, key.3, out.clone()));
+        self.moving.insert(l.clip.id.clone(), m);
+        Some(out)
+    }
+
     /// One clip with everything it has, onto `to`
     fn clip(&mut self, e: &mut wgpu::CommandEncoder, l: &Layer, to: &T, time: f64) {
         let (w, h) = (to.width, to.height);
         let c = l.clip.clone();
         let s = moved(l);
         if s.opacity <= 0.0 { return; }
+        let made = self.between(e, l, w.max(h), time).map(|t| Layer { picture: Some(Picture::Drawn(t)), between: None, aspect: Some((l.size().0 / l.size().1) as f32), ..l.clone() });
+        let l = made.as_ref().unwrap_or(l);
         let mut grade = Grade::new(&c.colour, c.filter.as_ref());
         grade.table = self.table(&c);
         let adjust = l.picture.is_none();
@@ -439,7 +539,7 @@ impl Compositor {
             let mut top = self.target(w, h);
             if a.cut { /* nothing is seen on the other side */ self.pass(e, |p| &p.copy, &t.view, None, &top, Post { amount: 0.0, ..Default::default() }, false); }
             else {
-                let whole = Layer { picture: None, cutout: None, steady: None, transform: Transform::default(), ..l.clone() };
+                let whole = Layer { picture: None, cutout: None, steady: None, between: None, transform: Transform::default(), ..l.clone() };
                 self.draw_layer(e, &whole, [w as f64, 0.0, 0.0, h as f64, w as f64 / 2.0, h as f64 / 2.0], &g, 1.0, Some(&t), &top, true, time);
                 top = self.soften(e, top, g.colour.blur, g.colour.sharpen, unit);
             }
@@ -511,6 +611,7 @@ impl Compositor {
         let now = self.count;
         self.pictures.retain(|_, u| u.used + 60 > now);
         self.masks.retain(|_, u| u.used + 60 > now);
+        self.moving.retain(|_, u| u.used + 60 > now);
         self.tables.retain(|_, u| u.used + 600 > now);
         if self.count.is_multiple_of(120) { let keep = (w, h); self.spare.retain(|t| Arc::strong_count(t) > 1 || t.width == keep.0 && t.height == keep.1); }
         to

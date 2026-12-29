@@ -207,6 +207,7 @@ impl App {
             if c.seen() && a.seen() { (c.tone, c.colour, c.filter, c.effects, c.blend, c.areas) = (a.tone.clone(), a.colour, a.filter.clone(), a.effects.clone(), a.blend, a.areas.clone()); }
             if place && c.seen() && a.seen() { (c.opacity, c.anim_in, c.anim_out, c.transform) = (a.opacity, a.anim_in, a.anim_out, a.transform); }
             if let (Some(x), Some(y)) = (&mut c.text, &a.text) { *x = TextStyle { content: std::mem::take(&mut x.content), ..y.clone() }; }
+            vidiem_core::words::settle(c);
         }));
     }
     pub fn duplicate(&mut self) { let ids = self.ids(); if ids.is_empty() { return; } let new = self.edit(None, |p| p.duplicate(&ids)); if !new.is_empty() { self.sel = new; } }

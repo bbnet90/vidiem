@@ -14,8 +14,8 @@ static RUNNING: AtomicU64 = AtomicU64::new(0);
 pub fn finish() { let t = Instant::now(); while RUNNING.load(Relaxed) > 0 && t.elapsed().as_secs() < 3 { std::thread::sleep(std::time::Duration::from_millis(2)); } }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Want { time: f64, /** Seconds of the file per real second; 0 while standing, below 0 backwards */ speed: f64, number: u64 }
-struct State { want: Want, frames: VecDeque<Arc<Frame>>, /** Shown while the right one is not there yet */ near: Option<Arc<Frame>>, closed: bool, failed: Option<String>, fps: f64, /** Grows whenever something new has come */ came: u64 }
+struct Want { time: f64, /** Seconds of the file per real second; 0 while standing, below 0 backwards */ speed: f64, /** The one after it too */ pair: bool, number: u64 }
+struct State { want: Want, frames: VecDeque<Arc<Frame>>, /** Shown while the right one is not there yet */ near: Option<Arc<Frame>>, closed: bool, failed: Option<String>, fps: f64, /** There is no picture after the one at this moment */ vain: Option<u64>, /** Grows whenever something new has come */ came: u64 }
 struct Shared { state: Mutex<State>, wake: Condvar, come: Condvar, ready: Box<dyn Fn() + Send + Sync> }
 
 pub struct Reader { shared: Arc<Shared>, seen: u64, pub used: Instant }
@@ -23,7 +23,7 @@ pub struct Reader { shared: Arc<Shared>, seen: u64, pub used: Instant }
 impl Reader {
     /// `ready` is called from the thread when a wanted picture has come.
     pub fn new(path: String, ready: Box<dyn Fn() + Send + Sync>) -> Self {
-        let shared = Arc::new(Shared { state: Mutex::new(State { want: Want { time: 0.0, speed: 0.0, number: 0 }, frames: VecDeque::new(), near: None, closed: false, failed: None, fps: 30.0, came: 0 }), wake: Condvar::new(), come: Condvar::new(), ready });
+        let shared = Arc::new(Shared { state: Mutex::new(State { want: Want { time: 0.0, speed: 0.0, pair: false, number: 0 }, frames: VecDeque::new(), near: None, closed: false, failed: None, fps: 30.0, vain: None, came: 0 }), wake: Condvar::new(), come: Condvar::new(), ready });
         let s = shared.clone();
         RUNNING.fetch_add(1, Relaxed);
         let made = std::thread::Builder::new().name("reader".into()).spawn(move || { if let Err(e) = work(&s, &path) { let mut l = s.state.lock(); l.failed = Some(e.to_string()); l.came += 1; } s.come.notify_all(); (s.ready)(); RUNNING.fetch_sub(1, Relaxed); });
@@ -31,21 +31,31 @@ impl Reader {
         Self { shared, seen: 0, used: Instant::now() }
     }
     /// The best picture for this second of the file that is there now, and whether it is the right one.
-    pub fn at(&mut self, time: f64, speed: f64) -> (Option<Arc<Frame>>, bool) {
+    pub fn at(&mut self, time: f64, speed: f64) -> (Option<Arc<Frame>>, bool) { let (f, _, right) = self.get(time, speed, false); (f, right) }
+    /// Also the picture after it. Behind the last one there is none, and that is right too.
+    pub fn pair(&mut self, time: f64, speed: f64) -> (Option<Arc<Frame>>, Option<Arc<Frame>>, bool) { self.get(time, speed, true) }
+    fn get(&mut self, time: f64, speed: f64, pair: bool) -> (Option<Arc<Frame>>, Option<Arc<Frame>>, bool) {
         self.used = Instant::now();
         let mut s = self.shared.state.lock();
         self.seen = s.came;
-        if s.want.time != time || s.want.speed != speed {
-            s.want = Want { time, speed, number: s.want.number + 1 };
+        if s.want.time != time || s.want.speed != speed || s.want.pair != pair {
+            s.want = Want { time, speed, pair, number: s.want.number + 1 };
             self.shared.wake.notify_one();
         }
-        if s.failed.is_some() { return (s.near.clone(), true); }
+        if s.failed.is_some() { return (s.near.clone(), None, true); }
         let best = find(&s.frames, time, s.fps);
         match best {
-            Some(f) => { s.near = Some(f.clone()); (Some(f), true) }
+            Some(f) => {
+                s.near = Some(f.clone());
+                let next = if pair { after(&s.frames, &f, s.fps) } else { None };
+                // Asked for and not found: it is the end of the file or a hole
+                let right = !pair || next.is_some() || f.until.is_infinite() || s.vain == Some(s.want.time.to_bits());
+                (Some(f), next, right)
+            }
             None => {
                 let near = s.frames.iter().chain(&s.near).min_by(|a, b| (a.time - time).abs().total_cmp(&(b.time - time).abs())).cloned();
-                (near, false)
+                let vain = near.is_some() && s.vain == Some(s.want.time.to_bits());
+                (near, None, vain)
             }
         }
     }
@@ -60,6 +70,12 @@ fn find(frames: &VecDeque<Arc<Frame>>, time: f64, fps: f64) -> Option<Arc<Frame>
     let n = frames.partition_point(|f| f.time <= time + 0.25 / fps);
     let f = frames.get(n.checked_sub(1)?)?;
     (time < f.until - 0.2 / fps).then(|| f.clone())
+}
+
+/// The picture that follows a picture
+fn after(frames: &VecDeque<Arc<Frame>>, f: &Frame, fps: f64) -> Option<Arc<Frame>> {
+    let g = frames.get(frames.partition_point(|x| x.time <= f.time + 1e-4))?;
+    (g.time <= f.until + 0.5 / fps).then(|| g.clone())
 }
 
 fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
@@ -80,15 +96,23 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
                 let step = w.speed.abs() / 60.0;
                 let back = w.speed < 0.0;
                 let one = 1.0 / fps;
+                // The one after the wanted one may be far away
+                let next = if w.pair { find(&s.frames, w.time, fps).map(|f| f.until).filter(|u| u.is_finite()) } else { None };
+                let next = |f: &Frame| next.is_some_and(|u| f.time >= u - 1e-3 && f.time <= u + 0.5 * one);
                 // Drop what lies behind
-                if w.speed != 0.0 { s.frames.retain(|f| if back { f.time <= w.time + one * 1.5 && f.time > w.time - ((0.25 * -w.speed).max(one * 8.0) + 1.0).max(3.0) } else { f.until.max(f.time) >= w.time - one * 1.5 && f.time < w.time + 2.0 + w.speed }); }
-                else { s.frames.retain(|f| (f.time - w.time).abs() < 0.6 || f.time <= w.time && f.until > w.time); while s.frames.len() > 12 { if (s.frames[0].time - w.time).abs() > (s.frames[s.frames.len() - 1].time - w.time).abs() { s.frames.pop_front(); } else { s.frames.pop_back(); } } }
+                if w.speed != 0.0 { s.frames.retain(|f| next(f) || if back { f.time <= w.time + one * 1.5 && f.time > w.time - ((0.25 * -w.speed).max(one * 8.0) + 1.0).max(3.0) } else { f.until.max(f.time) >= w.time - one * 1.5 && f.time < w.time + 2.0 + w.speed }); }
+                else { s.frames.retain(|f| next(f) || (f.time - w.time).abs() < 0.6 || f.time <= w.time && f.until > w.time); while s.frames.len() > 12 && !next(&s.frames[s.frames.len() - 1]) { if (s.frames[0].time - w.time).abs() > (s.frames[s.frames.len() - 1].time - w.time).abs() { s.frames.pop_front(); } else { s.frames.pop_back(); } } }
                 let now = s.frames.iter().map(|f| f.bytes() as u64).sum();
                 USED.fetch_add(now, Relaxed);
                 USED.fetch_sub(kept, Relaxed);
                 kept = now;
                 let vain = stuck.is_some_and(|k| k == (w.number, w.time.to_bits()));
                 if !vain && find(&s.frames, w.time, fps).is_none() { break (w, if back { Job::Back(w.time) } else { Job::Now }); }
+                if w.pair && let Some(f) = find(&s.frames, w.time, fps) && f.until.is_finite() && after(&s.frames, &f, fps).is_none() {
+                    if !vain { break (w, Job::Ahead(f.until + 1e-3)); }
+                }
+                // It was tried and there is nothing better: nobody has to wait for it any longer
+                if vain && s.vain != Some(w.time.to_bits()) { s.vain = Some(w.time.to_bits()); s.came += 1; shared.come.notify_all(); (shared.ready)(); }
                 let room = USED.load(Relaxed) + size < MEMORY;
                 if vain {
                 } else if w.speed > 0.0 && room {
@@ -104,7 +128,7 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
                 shared.wake.wait(&mut s);
             }
         };
-        let before = { let s = shared.state.lock(); (s.frames.front().map(|f| f.time), s.frames.back().map(|f| f.time), s.frames.len()) };
+        let before = known(&shared.state.lock().frames);
         match job {
             Job::Now | Job::Ahead(_) => {
                 let t = if let Job::Ahead(t) = job { t } else { want.time };
@@ -149,7 +173,7 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
         {
             let mut s = shared.state.lock();
             s.came += 1;
-            stuck = (before == (s.frames.front().map(|f| f.time), s.frames.back().map(|f| f.time), s.frames.len())).then_some((want.number, want.time.to_bits()));
+            stuck = (before == known(&s.frames)).then_some((want.number, want.time.to_bits()));
         }
         shared.come.notify_all();
         (shared.ready)();
@@ -157,6 +181,8 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
     USED.fetch_sub(kept, Relaxed);
     result
 }
+/// Changes when something was learned about the pictures
+fn known(l: &VecDeque<Arc<Frame>>) -> (Option<f64>, Option<f64>, usize, u64) { (l.front().map(|f| f.time), l.back().map(|f| f.time), l.len(), l.iter().fold(0, |a, f| a ^ f.until.to_bits().rotate_left(7) ^ f.time.to_bits())) }
 enum Job { Now, Ahead(f64), Back(f64) }
 /// Keeps the list in order without doubles
 fn put(l: &mut VecDeque<Arc<Frame>>, f: Arc<Frame>) {
@@ -190,12 +216,35 @@ mod tests {
         drop(r);
         finish();
     }
+    /// Slow motion needs the picture and the one after it, in every direction and while standing
+    #[test] fn pairs() {
+        let Some(p) = file() else { return };
+        let mut r = Reader::new(p, Box::new(|| ()));
+        let mut both = |t: f64, v: f64| { for _ in 0..3000 { if let (Some(a), b, true) = r.pair(t, v) { return (a, b); } std::thread::sleep(Duration::from_millis(1)); } panic!("no pair for {t} at {v}") };
+        for (list, v) in [((0..60).collect::<Vec<_>>(), 0.25), ((0..60).rev().collect(), -0.25), (vec![700, 20, 333, 5], 0.0)] {
+            for i in list { let t = i as f64 / 120.0; let (a, b) = both(t, v); let b = b.unwrap_or_else(|| panic!("nothing after {t} at {v}")); assert!((b.time - a.time - 1.0 / 30.0).abs() < 0.002 && a.time <= t + 0.01 && b.time > t - 1e-3, "{t}: {} {}", a.time, b.time); }
+        }
+        assert!(both(5.99, 0.2).1.is_none());
+        drop(r);
+        finish();
+    }
     /// Phones film with uneven times: 0.5 seconds without a picture must neither stop nor keep the reader busy
     #[test] fn uneven_picture_times() {
         let p = std::env::temp_dir().join("vidiem-reader-uneven.mp4");
         if !p.exists() && !std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=6", "-vf", "select='lt(mod(n,30),12)+eq(mod(n,30),20)'", "-fps_mode", "vfr", "-pix_fmt", "yuv420p"]).arg(&p).status().is_ok_and(|s| s.success()) { return; }
         let mut r = Reader::new(p.to_string_lossy().into_owned(), Box::new(|| ()));
         for speed in [1.0, -1.0, 0.0] { for i in 0..150 { let i = if speed < 0.0 { 149 - i } else { i }; let f = wait(&mut r, i as f64 / 30.0, speed); assert!(f.time <= i as f64 / 30.0 + 0.02, "{i} gave {}", f.time); } }
+        // The next picture lies far away: it must be kept in every direction
+        for speed in [0.2, -0.2, 0.0] {
+            let mut got = None;
+            for _ in 0..3000 { if let (Some(a), Some(b), true) = r.pair(1.45, speed) { got = Some((a.time, b.time)); break; } std::thread::sleep(Duration::from_millis(1)); }
+            let (a, b) = got.unwrap_or_else(|| panic!("no pair at {speed}"));
+            assert!((a - 11.0 / 30.0 - 1.0).abs() < 0.01 && (b - 20.0 / 30.0 - 1.0).abs() < 0.01, "{a} {b}");
+            std::thread::sleep(Duration::from_millis(300));
+            let a = r.shared.state.lock().came;
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(r.shared.state.lock().came - a <= 1, "busy with a pair at {speed}");
+        }
         for (t, speed) in [(1.45, 1.0), (2.8, 1.0), (2.8, -1.0), (0.0, -1.0), (5.99, 1.0)] {
             wait(&mut r, t, speed);
             std::thread::sleep(Duration::from_millis(300));

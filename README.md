@@ -1,7 +1,7 @@
 # ViDiem
 
 A video editor for Linux that works on your own computer. No account, no upload, no server.
-Version 0.2.0 is written in Rust and draws everything on the graphics card. It is still a test version.
+Version 0.3.0 is written in Rust and draws everything on the graphics card. It is still a test version.
 
 ## What it does
 
@@ -9,7 +9,8 @@ Version 0.2.0 is written in Rust and draws everything on the graphics card. It i
 - **Picture:** move, size, turn, crop, mix, animate with keys; colours, curves, single colours, LUT files (.cube), filters, effects, green screen, transitions. An *area* changes only one part of the picture, or works as a mask.
 - **Movement:** speed curves, backwards, freeze, hold a shaking video still, let a text or an area follow a thing in the video.
 - **People:** cut them out of the background, or keep them in sight when a wide video becomes a tall one. This runs on your computer.
-- **Text and captions:** titles, SRT files, and captions made from the speech through [OpenRouter](https://openrouter.ai) with your own key. Only the sound is sent, and only when you ask for it.
+- **Smooth slow motion:** the graphics card makes new pictures between those of the file.
+- **Text and captions:** titles, SRT files, and captions made from the speech through [OpenRouter](https://openrouter.ai) with your own key. Only the sound is sent, and only when you ask for it. Twelve looks let the words move while they are said.
 - **Sound:** fades, crossfades, tone, voice effects, noise removal, music that gets quieter under speech, even loudness, beats, voice recording. A faster clip keeps its pitch.
 - **Export:** MP4 (H.264 or HEVC, AAC) up to 4K, only the sound, a part, or one picture.
 - English and Turkish.
@@ -28,7 +29,7 @@ Then open ViDiem from the app menu, or type `vidiem`. Recording needs `pw-record
 
 ## Not there yet
 
-Clips inside clips, captions without the internet, animated caption templates, smooth slow motion, taking the voice out of a song, text to speech, screen recording, Android.
+Clips inside clips, captions without the internet, taking the voice out of a song, text to speech, screen recording, Android.
 
 ## For developers
 
