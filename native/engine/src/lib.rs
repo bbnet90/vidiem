@@ -1,3 +1,9 @@
+pub mod compositor;
 pub mod denoise;
 pub mod loudness;
+pub mod media;
+pub mod reader;
+pub mod scene;
+pub mod sound;
 pub mod stretch;
+pub mod text;
