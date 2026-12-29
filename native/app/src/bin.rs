@@ -7,7 +7,7 @@ use egui::{Align, Key};
 use vidiem_core::model::{Area, Id, Shadow, Shape, TextStyle};
 use vidiem_core::{looks::*, model::*, ready::TITLES};
 
-const TABS: [(Tab, &str, &str); 9] = [(Tab::Media, i::FILM, "Media"), (Tab::Audio, i::MUSIC, "Audio"), (Tab::Text, i::TYPE, "Text"), (Tab::Captions, i::CAPTIONS, "Captions"), (Tab::Ai, i::WAND_SPARKLES, "AI"), (Tab::Transitions, i::BLEND, "Transitions"), (Tab::Looks, i::PALETTE, "Filters"), (Tab::Effects, i::SPARKLES, "Effects"), (Tab::Shapes, i::SHAPES, "Shapes")];
+pub const TABS: [(Tab, &str, &str); 9] = [(Tab::Media, i::FILM, "Media"), (Tab::Audio, i::MUSIC, "Audio"), (Tab::Text, i::TYPE, "Text"), (Tab::Captions, i::CAPTIONS, "Captions"), (Tab::Ai, i::WAND_SPARKLES, "AI"), (Tab::Transitions, i::BLEND, "Transitions"), (Tab::Looks, i::PALETTE, "Filters"), (Tab::Effects, i::SPARKLES, "Effects"), (Tab::Shapes, i::SHAPES, "Shapes")];
 const CELL: f32 = 104.0;
 
 /// Cards that fill the width evenly
@@ -30,6 +30,7 @@ pub fn plate(ui: &Ui, r: Rect, a: &Response, on: bool) { ui.painter().rect(r, 7.
 pub fn caption(ui: &Ui, r: Rect, name: &str) { ui.painter().with_clip_rect(r.shrink2(vec2(6.0, 0.0)).intersect(ui.clip_rect())).text(pos2(r.left() + 7.0, r.bottom() - 11.0), Align2::LEFT_CENTER, name, FontId::proportional(11.5), TEXT); }
 
 impl App {
+    pub fn show_tab(&mut self, tab: Tab) { self.tab = tab; self.search.clear(); }
     pub fn bin(&mut self, ui: &mut Ui) {
         let all = ui.available_rect_before_wrap();
         ui.allocate_rect(all, Sense::hover());
@@ -37,7 +38,7 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| ScrollArea::vertical().id_salt("rail").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.add_space(6.0);
-            for (tab, icon, name) in TABS {
+            for (n, (tab, icon, name)) in TABS.into_iter().enumerate() {
                 let (r, a) = ui.allocate_exact_size(vec2(78.0, 49.0), Sense::click());
                 let on = self.tab == tab;
                 let q = r.shrink2(vec2(5.0, 0.0));
@@ -46,7 +47,7 @@ impl App {
                 ui.painter().text(q.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, icon, icon_font(18.0), c);
                 ui.painter().text(q.center() + vec2(0.0, 13.0), Align2::CENTER_CENTER, t(name), FontId::proportional(11.0), c);
                 a.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, t(name)));
-                if a.clicked() { self.tab = tab; self.search.clear(); }
+                if a.on_hover_text(format!("{} (Ctrl+{})", t(name), n + 1)).clicked() { self.show_tab(tab); }
             }
         }));
         ui.painter().vline(rail.right(), all.y_range(), Stroke::new(1.0, LINE));

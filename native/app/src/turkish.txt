@@ -663,3 +663,4 @@ Texts for publishing	Paylaşım metinleri
 Titles, a description and tags.	Başlıklar, açıklama ve etiketler.
 Write them	Yaz
 Copied	Kopyalandı
+Sections of the left menu	Sol menünün bölümleri

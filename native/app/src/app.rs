@@ -436,8 +436,11 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &Context) {
-        if ctx.egui_wants_keyboard_input() || self.export.open || Popup::is_any_open(ctx) { return; }
+        if self.export.open || Popup::is_any_open(ctx) { return; }
         let has = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        // These work while typing too: Ctrl and a number never writes anything
+        if !self.help { for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() { if has(Modifiers::COMMAND, k) { self.full = false; self.show_tab(crate::bin::TABS[n].0); } } }
+        if ctx.egui_wants_keyboard_input() { return; }
         let (n, c, s, cs) = (Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::COMMAND | Modifiers::SHIFT);
         if has(cs, Key::Z) || has(c, Key::Y) { self.redo(); }
         if has(c, Key::Z) { self.undo(); }
@@ -596,7 +599,7 @@ impl App {
             Grid::new("keys").num_columns(4).spacing(vec2(18.0, 8.0)).show(ui, |ui| for r in [
                 ["Space / K", "Play or pause", "S / Ctrl+B", "Split"], ["J / L", "Backwards / forwards, again for faster", "Q / W", "Cut off the left / right side"], ["← →", "One picture", "Del", "Delete"], ["Shift+← →", "One second", "B / V", "Blade / pointer"],
                 ["↑ ↓", "Previous or next cut", "Ctrl+C / X / V", "Copy, cut, paste"], ["Home / End", "Start / end", "Ctrl+Shift+V", "Paste the look only"], ["M", "Marker", "Ctrl+D", "Duplicate"], ["T", "Add text", "Ctrl+G", "Group (Shift: ungroup)"],
-                ["N", "Snapping", "Ctrl+Z", "Undo"], ["Ctrl+wheel", "Zoom the timeline", "Ctrl+I / E", "Import / export"], ["Shift+Z", "Show everything", "F", "Full screen"],
+                ["N", "Snapping", "Ctrl+Z", "Undo"], ["Ctrl+wheel", "Zoom the timeline", "Ctrl+I / E", "Import / export"], ["Shift+Z", "Show everything", "F", "Full screen"], ["Ctrl+1 … 9", "Sections of the left menu", "", ""],
             ] { for (n, k) in r.iter().enumerate() { if n % 2 == 0 { ui.label(RichText::new(*k).monospace().color(AMBER)); } else { ui.label(t(k)); } } ui.end_row(); });
         });
         if r.should_close() { self.help = false; }
