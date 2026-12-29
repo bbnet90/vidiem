@@ -503,7 +503,7 @@ impl App {
     fn help_window(&mut self, ctx: &Context) {
         if !self.help { return; }
         let r = Modal::new(egui::Id::new("help")).show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(660.0);
             ui.horizontal(|ui| { ui.heading(t("Shortcuts")); ui.with_layout(Layout::right_to_left(Align::Center), |ui| if close(ui) { self.help = false; }); });
             Grid::new("keys").num_columns(4).spacing(vec2(18.0, 8.0)).show(ui, |ui| for r in [
                 ["Space / K", "Play or pause", "S / Ctrl+B", "Split"], ["J / L", "Backwards / forwards, again for faster", "Q / W", "Cut off the left / right side"], ["← →", "One picture", "Del", "Delete"], ["Shift+← →", "One second", "B / V", "Blade / pointer"],

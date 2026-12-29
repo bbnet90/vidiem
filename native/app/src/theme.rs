@@ -189,9 +189,10 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, v: &mut T, list: &[(T, &str)]) {
     let w = (ui.available_width() - 4.0 * (list.len() as f32 - 1.0)) / list.len() as f32;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().button_padding.x = 2.0;
         for (k, n) in list {
             let on = *v == *k;
-            let b = Button::new(RichText::new(*n).size(12.0).color(if on { INK } else { TEXT })).fill(if on { AMBER } else { Color32::TRANSPARENT }).stroke(Stroke::NONE).min_size(vec2(w, 28.0)).truncate();
+            let b = Button::new(RichText::new(*n).size(if w < 74.0 { 11.0 } else { 12.0 }).color(if on { INK } else { TEXT })).fill(if on { AMBER } else { Color32::TRANSPARENT }).stroke(Stroke::NONE).min_size(vec2(w, 28.0)).truncate();
             if ui.add_sized(vec2(w, 28.0), b).clicked() { *v = *k; }
         }
     });

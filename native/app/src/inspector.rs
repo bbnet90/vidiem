@@ -95,8 +95,8 @@ impl App {
         self.keyed(ui, c, KeyProperty::Y, t("Up and down"), -1.0..=1.0, 0.0, 100.0, "", false);
         self.keyed(ui, c, KeyProperty::Rotation, t("Turn"), -180.0..=180.0, 0.0, 1.0, "°", false);
         ui.horizontal(|ui| {
-            if tool(ui, i::FLIP_HORIZONTAL_2, t("Mirror left and right"), c.transform.flip_x).clicked() { let v = !c.transform.flip_x; self.once(|c| c.transform.flip_x = v); }
-            if tool(ui, i::FLIP_VERTICAL_2, t("Mirror up and down"), c.transform.flip_y).clicked() { let v = !c.transform.flip_y; self.once(|c| c.transform.flip_y = v); }
+            if tool(ui, i::FLIP_VERTICAL_2, t("Mirror left and right"), c.transform.flip_x).clicked() { let v = !c.transform.flip_x; self.once(|c| c.transform.flip_x = v); }
+            if tool(ui, i::FLIP_HORIZONTAL_2, t("Mirror up and down"), c.transform.flip_y).clicked() { let v = !c.transform.flip_y; self.once(|c| c.transform.flip_y = v); }
             if ui.button(t("Reset place")).clicked() { self.once(|c| { c.transform = Transform::default(); for k in [KeyProperty::X, KeyProperty::Y, KeyProperty::Scale, KeyProperty::Rotation] { c.keys.remove(&k); } }); }
         });
         let media = matches!(c.kind, ClipKind::Video | ClipKind::Image);
@@ -384,7 +384,7 @@ impl App {
         let Some(s) = c.shape.clone() else { return };
         head(ui, t("Shape"));
         let mut h = s.fill.clone();
-        let r = colour_row(ui, t("Fill"), &mut h);
+        let r = colour_row(ui, t("Fill colour"), &mut h);
         self.all(r, "fill", |c| if let Some(x) = &mut c.shape { x.fill = h.clone(); });
         for (k, (n, v, lo, hi, plain)) in [("Width", s.width, 0.01, 2.0, 0.4), ("Height", s.height, 0.004, 1.5, 0.3), ("Round corners", s.radius, 0.0, 1.0, 0.0)].into_iter().enumerate() {
             if k == 2 && !matches!(s.kind, ShapeKind::Rectangle | ShapeKind::Bubble) { continue; }

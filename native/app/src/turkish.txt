@@ -339,3 +339,195 @@ The pitch follows the speed	Ses tonu hızla değişsin
 Volume: {0}%	Ses: %{0}
 Making a light copy of {0}, so that it plays smoothly	Akıcı oynasın diye {0} için hafif bir kopya hazırlanıyor
 Show only this area (mask)	Yalnızca bu bölgeyi göster (maske)
+A click puts the effect on the chosen clips or takes it off. Without a choice it becomes a layer over everything.	Tıklayınca efekt seçili kliplere eklenir veya kaldırılır. Seçim yoksa her şeyin üstünde bir katman olur.
+A click puts the filter on the chosen clips. Without a choice it becomes a layer over everything.	Tıklayınca filtre seçili kliplere uygulanır. Seçim yoksa her şeyin üstünde bir katman olur.
+Add a key here	Buraya anahtar kare ekle
+Add an adjustment layer	Ayar katmanı ekle
+Add an effect	Efekt ekle
+Add light	Işık ekle
+Adjustment layer	Ayar katmanı
+All files	Tüm dosyalar
+Arrow	Ok
+Art	Sanat
+As the project	Projeyle aynı
+At the end	Sonda
+At the start	Başta
+Automatic	Otomatik
+Backwards / forwards, again for faster	Geri / ileri, hızlandırmak için tekrar bas
+Blade (B)	Jilet (B)
+Blade / pointer	Jilet / imleç
+Blend	Harmanla
+Box behind the text	Yazı arkası kutusu
+Bullet	Mermi
+Cannot open the project	Proje açılamıyor
+Cannot save	Kaydedilemiyor
+Change the colours of only one part of the picture, or show only that part. Drag the shape on the picture to place it.	Görüntünün yalnızca bir bölümünün rengini değiştir veya sadece o bölümü göster. Yerleştirmek için şekli görüntüde sürükle.
+Changes the colours of everything below it	Altındaki her şeyin rengini değiştirir
+Choose a clip on the timeline or on the picture to change it.	Düzenlemek için zaman çizelgesinden veya görüntüden bir klip seç.
+Choose the file again	Dosyayı yeniden seç
+Choose where to save it	Kaydedilecek yeri seç
+Click an imported file to put it at the line, or drag it to the timeline.	Çizgiye eklemek için içe aktarılan bir dosyaya tıkla veya zaman çizelgesine sürükle.
+Colour the spoken word	Konuşulan kelimeyi renklendir
+Copy, cut, paste	Kopyala, kes, yapıştır
+Cut off the left / right side	Sol / sağ tarafı at
+Cut off the left side (Q)	Sol tarafı at (Q)
+Cut off the right side (W)	Sağ tarafı at (W)
+Cut out silence	Sessizliği kes
+Dark corners	Koyu köşeler
+Delete (Del)	Sil (Del)
+Delete the project	Projeyi sil
+Double-click adds or removes a point.	Çift tıklama nokta ekler veya kaldırır.
+Duplicate (Ctrl+D)	Çoğalt (Ctrl+D)
+Ellipse	Elips
+End (End)	Son (End)
+Even	Eşit
+Exported in {0} seconds	{0} saniyede dışa aktarıldı
+Fill	Yerleşim
+Fill the screen	Ekranı doldur
+Filter	Filtre
+Find	Bul
+Forget the key	Anahtarı unut
+Format	Biçim
+Frame	Çerçeve
+Freeze the picture	Kareyi dondur
+Full	Tam
+Full screen (F)	Tam ekran (F)
+Group	Grupla
+Group (Shift: ungroup)	Grupla (Shift: grubu çöz)
+Half	Yarım
+Heart	Kalp
+Height	Yükseklik
+Hero	Kahraman
+Hide the track	İzi gizle
+Hold the picture still	Görüntüyü sabitle
+Import / export	İçe / dışa aktar
+Import a video and click it, or drag it here.	Bir video içe aktar ve tıkla ya da buraya sürükle.
+Import music and sounds	Müzik ve ses içe aktar
+It is kept on this computer in a file that only you can read. You pay OpenRouter for what you use.	Bu bilgisayarda yalnızca senin okuyabileceğin bir dosyada saklanır. OpenRouter'a kullandığın kadar ödersin.
+Jump cut	Sıçramalı kesme
+Left and right	Yatay konum
+Line	Çizgi
+Listening to the project…	Proje dinleniyor…
+Lock the track	İzi kilitle
+Look of all captions	Tüm altyazıların görünümü
+Looking at how the camera moves…	Kamera hareketi inceleniyor…
+Loudness then	O sıradaki ses düzeyi
+Make captions	Altyazı oluştur
+Makes the clip as loud as speech on the web usually is	Klibin sesini internetteki normal konuşma düzeyine getirir
+Mark the beats	Vuruşları işaretle
+Marker	İşaretçi
+Marker (M)	İşaretçi (M)
+Mirror left and right	Yatay aynala
+Mirror up and down	Dikey aynala
+Missing	Eksik
+Mix	Karışım
+Montage	Montaj
+Motion	Hareket
+Moved to the folder "deleted" beside the projects.	Projelerin yanındaki "deleted" klasörüne taşındı.
+Mute the track	İzin sesini kapat
+Next key	Sonraki anahtar kare
+No captions were found in this file	Bu dosyada altyazı bulunamadı
+No clear beat was found.	Net bir vuruş bulunamadı.
+No effect yet. Choose one in the Effects panel on the left.	Henüz efekt yok. Soldaki Efektler panelinden bir tane seç.
+No long pauses were found.	Uzun duraklama bulunamadı.
+No microphone was found	Mikrofon bulunamadı
+Nothing was recorded	Hiçbir şey kaydedilmedi
+Off	Kapalı
+On every cut	Her kesimde
+One picture	Tek kare
+One picture back (←)	Bir kare geri (←)
+One picture forward (→)	Bir kare ileri (→)
+One second	Bir saniye
+Only a part	Yalnızca bir bölüm
+Open SRT or VTT	SRT veya VTT aç
+Open a project file	Proje dosyası aç
+Outside of the shape	Şeklin dışı
+Part {0}	Bölüm {0}
+Paste here	Buraya yapıştır
+Paste the look only	Yalnızca görünümü yapıştır
+Pictures per second	Saniyedeki kare
+Place	Konum
+Play backwards	Geriye oynat
+Play it	Oynat
+Play or pause (Space)	Oynat veya duraklat (Space)
+Preview	Önizleme
+Previous or next cut	Önceki veya sonraki kesim
+Put the line on a video first.	Önce çizgiyi bir videonun üstüne getir.
+Put two clips side by side first.	Önce iki klibi yan yana koy.
+Quality	Kalite
+Quarter	Çeyrek
+Reach	Yayılım
+Record your voice	Sesini kaydet
+Recording…	Kaydediliyor…
+Rectangle	Dikdörtgen
+Redo (Ctrl+Shift+Z)	Yinele (Ctrl+Shift+Z)
+Remove from the project	Projeden kaldır
+Remove the effect	Efekti kaldır
+Remove the filter	Filtreyi kaldır
+Replace	Değiştir
+Replace with	Şununla değiştir
+Reset colours	Renkleri sıfırla
+Reset place	Konumu sıfırla
+Retro	Retro
+Right-click a project to duplicate or delete it.	Çoğaltmak veya silmek için projeye sağ tıkla.
+Room around	Kenar boşluğu
+Round corners	Yuvarlak köşeler
+Rush in	Hızlı giriş
+Rush out	Hızlı çıkış
+Save SRT	SRT kaydet
+Save the key	Anahtarı kaydet
+Shaking	Sarsıntı
+Shape	Şekil
+Shapes	Şekiller
+Sharpness	Keskinlik
+Show everything (Shift+Z)	Her şeyi göster (Shift+Z)
+Show the folder	Klasörü göster
+Slow end	Yavaş bitiş
+Slow start	Yavaş başlangıç
+Smooth	Yumuşak
+Snapping (N)	Yapışma (N)
+Sound (M4A)	Ses (M4A)
+Sound (MP3)	Ses (MP3)
+Sound (WAV)	Ses (WAV)
+Speech bubble	Konuşma balonu
+Speed curve	Hız eğrisi
+Split	Böl
+Split (S)	Böl (S)
+Star	Yıldız
+Start (Home)	Başlangıç (Home)
+Start / end	Başlangıç / bitiş
+Stop recording	Kaydı durdur
+Strip	Şerit
+Switch off	Kapat
+Switch on	Aç
+Take away noise	Gürültüyü temizle
+Take the colour from the picture	Görüntüden renk al
+The typewriter writes letter by letter.	Daktilo harf harf yazar.
+These clips are too short for a transition.	Bu klipler geçiş için çok kısa.
+Thickness	Kalınlık
+This file is of another kind or shorter than the old one.	Bu dosya farklı türde veya eskisinden daha kısa.
+This video could not be looked through.	Bu video incelenemedi.
+Tools	Araçlar
+Triangle	Üçgen
+Turn	Döndürme
+Undo (Ctrl+Z)	Geri al (Ctrl+Z)
+Ungroup	Grubu çöz
+Up and down	Dikey konum
+Use this look for all captions	Bu görünümü tüm altyazılara uygula
+Voice	Konuşma
+Warmth	Sıcaklık
+Way to this key	Bu anahtar kareye geçiş biçimi
+Weather	Hava
+What	Ne yapar
+Whole picture	Tüm görüntü
+Your projects	Projelerin
+Zoom in (Ctrl+wheel)	Yakınlaştır (Ctrl+tekerlek)
+Zoom the timeline	Zaman çizelgesini yakınlaştır
+about {0} MB	yaklaşık {0} MB
+about {0} left	yaklaşık {0} kaldı
+{0} beats marked. Clips snap to them.	{0} vuruş işaretlendi. Klipler bunlara yapışır.
+{0} captions were made.	{0} altyazı oluşturuldu.
+{0} clips	{0} klip
+{0} files are missing. Choose them again in the media panel.	{0} dosya eksik. Medya panelinden yeniden seç.
+{0} seconds of silence were cut out. Ctrl+Z brings them back.	{0} saniye sessizlik kesildi. Ctrl+Z ile geri alabilirsin.
+Fill colour	Dolgu rengi

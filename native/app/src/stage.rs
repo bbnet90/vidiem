@@ -35,7 +35,14 @@ impl App {
         let fit = (k * dense).min(1.0);
         let size = |v: u32| (((v as f32 * fit) / 2.0).round() as u32 * 2).max(16);
         let (w, h) = (size(self.p.width), size(self.p.height));
-        let p = self.p.clone();
+        let mut p = self.p.clone();
+        // A chosen clip that is only just flying in would not be there to see: at rest it is shown as it will look
+        if rate == 0.0 {
+            let hidden = |c: &Clip| self.sel.contains(&c.id) && ((c.anim_in.is_some() && time >= c.start && time < c.start + 0.1) || (c.anim_out.is_some() && time < c.end() && time > c.end() - 0.1));
+            if p.tracks.iter().any(|t| t.clips.iter().any(hidden)) {
+                for c in std::sync::Arc::make_mut(&mut p).tracks.iter_mut().flat_map(|t| &mut t.clips) { if hidden(c) { c.anim_in = None; c.anim_out = None; } }
+            }
+        }
         let (target, _) = self.preview.draw(&p, time, rate, w, h);
         {
             let mut re = self.state.renderer.write();

@@ -32,6 +32,7 @@ fn caption(ui: &Ui, r: Rect, name: &str) { ui.painter().with_clip_rect(r.shrink2
 impl App {
     pub fn bin(&mut self, ui: &mut Ui) {
         let all = ui.available_rect_before_wrap();
+        ui.allocate_rect(all, Sense::hover());
         let rail = Rect::from_min_size(all.min, vec2(78.0, all.height()));
         ui.scope_builder(UiBuilder::new().max_rect(rail), |ui| ScrollArea::vertical().id_salt("rail").scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;

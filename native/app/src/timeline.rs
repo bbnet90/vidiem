@@ -84,7 +84,7 @@ impl App {
             ui.separator();
             if tool(ui, i::MAGNET, t("Snapping (N)"), self.view.snap).clicked() { self.view.snap = !self.view.snap; }
             if tool(ui, i::ALIGN_HORIZONTAL_DISTRIBUTE_CENTER, t("Close gaps on the main track"), self.p.magnet).clicked() { let on = !self.p.magnet; self.edit(None, |p| p.set_magnet(on)); }
-            if tool(ui, i::SCISSORS, t("Blade (B)"), self.blade).clicked() { self.blade = !self.blade; }
+            if tool(ui, i::SLICE, t("Blade (B)"), self.blade).clicked() { self.blade = !self.blade; }
         });
     }
     fn wheel(&mut self, ui: &mut Ui, body: Rect, tall: f32) {
