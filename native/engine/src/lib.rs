@@ -1,6 +1,7 @@
 pub mod compositor;
 pub mod denoise;
 pub mod export;
+pub mod listen;
 pub mod loudness;
 pub mod media;
 pub mod player;
@@ -8,5 +9,6 @@ pub mod preview;
 pub mod reader;
 pub mod scene;
 pub mod sound;
+pub mod steady;
 pub mod stretch;
 pub mod text;

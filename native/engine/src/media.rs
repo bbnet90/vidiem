@@ -367,3 +367,76 @@ impl Video {
         Ok(Frame { inner: f, time, until: time + 1.0 / self.fps, layout: found.0, deep: found.1, scale: found.2, full_range: full || found.0 == Layout::Rgba, matrix, wide, curve, turn: self.turn })
     }
 }
+
+impl Frame {
+    /// A small upright RGBA picture, for lists and the timeline
+    pub fn small(&self, height: u32) -> (u32, u32, Vec<u8>) {
+        let (fw, fh) = (self.width() as usize, self.height() as usize);
+        let side = self.turn.rem_euclid(180) == 90;
+        let (uw, uh) = if side { (fh, fw) } else { (fw, fh) };
+        let h = (height as usize).clamp(1, uh.max(1));
+        let w = (uw * h / uh.max(1)).max(1);
+        let planes: Vec<_> = (0..self.planes()).map(|i| self.plane(i)).collect();
+        let get = |p: usize, x: usize, y: usize, step: usize, off: usize| -> f32 {
+            let q = &planes[p];
+            let i = y.min(q.height as usize - 1) * q.stride + (x.min(q.width as usize - 1) * step + off) * if self.deep { 2 } else { 1 };
+            if self.deep { q.data.get(i..i + 2).map_or(0.0, |b| u16::from_le_bytes([b[0], b[1]]) as f32 * self.scale) } else { q.data.get(i).map_or(0.0, |b| *b as f32 / 255.0) }
+        };
+        let (kr, kb) = self.matrix;
+        let kg = 1.0 - kr - kb;
+        let one = |x: usize, y: usize| -> [f32; 4] {
+            if self.layout == Layout::Rgba { return [0, 1, 2, 3].map(|c| get(0, x, y, 4, c)); }
+            let (cx, cy) = (x * planes[1].width as usize / fw, y * planes[1].height as usize / fh);
+            let (l, u, v) = if self.layout == Layout::Semi { (get(0, x, y, 1, 0), get(1, cx, cy, 2, 0), get(1, cx, cy, 2, 1)) } else { (get(0, x, y, 1, 0), get(1, cx, cy, 1, 0), get(2, cx, cy, 1, 0)) };
+            let (l, u, v) = if self.full_range { (l, u - 0.502, v - 0.502) } else { ((l - 0.0627) * 1.1644, (u - 0.502) * 1.1384, (v - 0.502) * 1.1384) };
+            let (r, b) = (l + 2.0 * (1.0 - kr) * v, l + 2.0 * (1.0 - kb) * u);
+            let mut c = [r, (l - kr * r - kb * b) / kg, b];
+            // Close enough for a thumbnail
+            if self.curve == Curve::Pq { c = c.map(|v| (v.max(0.0) * 1.55).powf(1.35).min(1.0)); }
+            [c[0], c[1], c[2], 1.0]
+        };
+        let mut out = Vec::with_capacity(w * h * 4);
+        for y in 0..h { for x in 0..w {
+            let mut sum = [0f32; 4];
+            for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                let (u, v) = ((x as f32 + dx) / w as f32, (y as f32 + dy) / h as f32);
+                let (u, v) = match self.turn.rem_euclid(360) { 90 => (v, 1.0 - u), 180 => (1.0 - u, 1.0 - v), 270 => (1.0 - v, u), _ => (u, v) };
+                let c = one(((u * fw as f32) as usize).min(fw - 1), ((v * fh as f32) as usize).min(fh - 1));
+                for i in 0..4 { sum[i] += c[i]; }
+            }
+            out.extend(sum.map(|v| (v / 4.0 * 255.0).clamp(0.0, 255.0) as u8));
+        } }
+        (w as u32, h as u32, out)
+    }
+}
+impl Frame {
+    /// Only the brightness, small and as it lies in the file, turned upright
+    pub fn gray(&self, height: usize) -> (usize, usize, Vec<u8>) {
+        if self.layout == Layout::Rgba || self.turn.rem_euclid(360) != 0 {
+            let (w, h, d) = self.small(height as u32);
+            return (w as usize, h as usize, d.as_chunks::<4>().0.iter().map(|c| ((c[0] as u32 * 54 + c[1] as u32 * 183 + c[2] as u32 * 19) >> 8) as u8).collect());
+        }
+        let p = self.plane(0);
+        let (fw, fh) = (p.width as usize, p.height as usize);
+        let h = height.clamp(1, fh);
+        let w = (fw * h / fh).max(1);
+        let size = if self.deep { 2 } else { 1 };
+        let (sx, sy) = ((fw / w).max(1), (fh / h).max(1));
+        // The mean of the whole block, at most 8 by 8 numbers of it
+        let (ax, ay) = (sx.div_ceil(8), sy.div_ceil(8));
+        let mut out = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let y0 = y * fh / h;
+            for x in 0..w {
+                let x0 = x * fw / w;
+                let (mut sum, mut n) = (0f32, 0f32);
+                for yy in (y0..(y0 + sy).min(fh)).step_by(ay) {
+                    let row = &p.data[yy * p.stride..];
+                    for xx in (x0..(x0 + sx).min(fw)).step_by(ax) { sum += if self.deep { u16::from_le_bytes([row[xx * size], row[xx * size + 1]]) as f32 * self.scale * 255.0 } else { row[xx] as f32 }; n += 1.0; }
+                }
+                out.push((sum / n.max(1.0)) as u8);
+            }
+        }
+        (w, h, out)
+    }
+}

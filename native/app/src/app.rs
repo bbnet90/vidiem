@@ -1,0 +1,516 @@
+//! The state of the window and everything that can be done with it.
+use crate::{files::{self, Settings}, icons as i, jobs::*, theme::*, timeline::View, tr::*};
+use egui::*;
+#[allow(unused_imports)]
+use egui::{Align, Key};
+#[allow(unused_imports)]
+use vidiem_core::model::{Area, Id, Shadow, Shape, TextStyle};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use vidiem_core::{edit::*, history::History, looks::*, model::*};
+use vidiem_engine::{compositor::Target, media, player::Player, preview::*};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab { Media, Audio, Text, Captions, Transitions, Looks, Effects, Shapes }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side { Picture, Colour, Areas, Effects, Motion, Sound, Speed, Text, Shape }
+
+pub enum Say {
+    Imported { sources: Vec<Source>, failed: Vec<String>, place: Option<(f64, Option<Id>)> },
+    Subtitles(Vec<vidiem_core::captions::Cue>),
+    Relink(Id, PathBuf),
+    Opened(PathBuf),
+    Folder(PathBuf),
+    Export(crate::export::Step),
+    Captions(crate::captions::Step),
+    Frozen { clip: Id, at: f64, picture: Result<Source, String> },
+    Volume(Id, f64),
+    Clips(Id, Vec<(f64, f64)>),
+    Beats(Id, Result<Vec<f64>, ()>),
+    Done(String),
+    Bad(String),
+}
+pub struct Toast { pub text: String, pub bad: bool, pub until: Instant }
+
+pub struct App {
+    pub history: History,
+    pub p: Arc<Project>,
+    pub open: bool,
+    pub sel: Vec<Id>,
+    pub player: Player,
+    pub preview: Preview,
+    pub state: egui_wgpu::RenderState,
+    pub shown: Option<(TextureId, Arc<Target>)>,
+    pub thumbs: Thumbs,
+    pub waves: Waves,
+    pub post: Post,
+    from: crossbeam_channel::Receiver<Say>,
+    pub settings: Settings,
+    pub view: View,
+    pub tab: Tab,
+    pub side: Side,
+    pub toasts: Vec<Toast>,
+    pub clipboard: Vec<Clip>,
+    pub home: Vec<files::Known>,
+    pub covers: std::collections::HashMap<Id, TextureHandle>,
+    pub stage: crate::stage::State,
+    pub export: crate::export::State,
+    pub captions: crate::captions::State,
+    pub record: Option<crate::record::Recorder>,
+    pub help: bool,
+    pub full: bool,
+    pub area: usize,
+    pub search: String,
+    pub edit_text: bool,
+    saved: f64,
+    touched: Instant,
+    pub blade: bool,
+    pub store: Arc<crate::extras::Store>,
+    pub fonts: Vec<String>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>) -> Self {
+        start(&cc.egui_ctx);
+        #[cfg(feature = "driver")] crate::driver::start(&cc.egui_ctx);
+        std::thread::spawn(vidiem_engine::text::warm);
+        let settings = Settings::load();
+        set_turkish(settings.turkish);
+        let state = cc.wgpu_render_state.clone().expect("a graphics card or its software driver");
+        let ctx = cc.egui_ctx.clone();
+        let (to, from) = crossbeam_channel::unbounded();
+        let p = Arc::new(Project::new(t("New project"), 1920, 1080, 30.0));
+        let wake = { let c = ctx.clone(); Arc::new(move || c.request_repaint()) };
+        let store = Arc::new(crate::extras::Store::default());
+        let mut a = Self {
+            history: History::new((*p).clone()), player: Player::new(p.clone()), preview: Preview::new(&state.device, &state.queue, wake, store.clone()), saved: p.changed, p, open: false, sel: vec![],
+            state, shown: None, thumbs: Thumbs::new(&ctx), waves: Waves::default(), post: Post { to, ctx }, from, settings, view: View::default(), tab: Tab::Media, side: Side::Picture, toasts: vec![], clipboard: vec![],
+            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![],
+        };
+        let (projects, media): (Vec<_>, Vec<_>) = open.into_iter().partition(|f| f.extension().is_some_and(|e| e == "json"));
+        if let Some(f) = projects.first() { a.open_file(f); } else if !media.is_empty() { a.fresh(1920, 1080); a.import(media, Some((0.0, None))); }
+        a
+    }
+
+    // Projects
+    pub fn show_project(&mut self, p: Project) {
+        self.save_now();
+        self.player.stop();
+        self.history = History::new(p);
+        self.p = self.history.now().clone();
+        self.saved = self.p.changed;
+        self.player.set_project(self.p.clone());
+        self.player.play(0.0, 0.0);
+        self.player.stop();
+        self.player.forget();
+        self.preview.forget();
+        self.sel.clear();
+        self.view = View::default();
+        self.open = true;
+        let missing = self.p.sources.iter().filter(|s| !Path::new(&s.path).exists()).count();
+        if missing > 0 { self.toast(tf("{0} files are missing. Choose them again in the media panel.", missing), true); }
+    }
+    pub fn fresh(&mut self, w: u32, h: u32) { let mut p = Project::new(t("New project"), w, h, 30.0); p.changed = 0.0; self.show_project(p); }
+    pub fn open_file(&mut self, f: &Path) { match files::read(f) { Ok(p) => self.show_project(p), Err(e) => self.toast(format!("{}: {e}", t("Cannot open the project")), true) } }
+    pub fn save_now(&mut self) {
+        if !self.open || self.p.changed == self.saved { return; }
+        match files::save(&self.p) { Ok(()) => { self.saved = self.p.changed; self.cover(); } Err(e) => self.toast(format!("{}: {e}", t("Cannot save")), true) }
+    }
+    fn cover(&self) {
+        let Some((_, target)) = &self.shown else { return };
+        if self.p.clips().next().is_none() { return; }
+        let (w, h) = (target.width, target.height);
+        let d = self.preview.compositor.read(target);
+        let id = self.p.id.clone();
+        std::thread::spawn(move || {
+            let Some(i) = image::RgbaImage::from_raw(w, h, d) else { return };
+            let k = image::imageops::thumbnail(&i, (w * 180 / h).max(1), 180);
+            let mut out = std::io::Cursor::new(vec![]);
+            if k.write_to(&mut out, image::ImageFormat::Png).is_ok() { files::save_cover(&id, out.get_ref()); }
+        });
+    }
+    pub fn go_home(&mut self) { self.save_now(); self.player.stop(); self.open = false; self.home = files::list(); self.covers.clear(); }
+
+    // Changes
+    pub fn edit<R>(&mut self, run: Option<&str>, f: impl FnOnce(&mut Project) -> R) -> R { let r = self.history.change(run, f); self.took(); r }
+    pub fn put(&mut self, run: Option<&str>, p: Project) { self.history.put(run, p); self.took(); }
+    fn took(&mut self) {
+        self.p = self.history.now().clone();
+        self.touched = Instant::now();
+        self.player.set_project(self.p.clone());
+        let p = &self.p;
+        self.sel.retain(|id| p.clip(id).is_some());
+    }
+    pub fn stop_run(&mut self) { self.history.stop_run(); }
+    pub fn undo(&mut self) { if self.history.undo() { self.took(); } }
+    pub fn redo(&mut self) { if self.history.redo() { self.took(); } }
+    pub fn toast(&mut self, text: impl Into<String>, bad: bool) { self.toasts.push(Toast { text: text.into(), bad, until: Instant::now() + Duration::from_secs(if bad { 8 } else { 4 }) }); self.post.ctx.request_repaint(); }
+
+    pub fn time(&mut self) -> f64 { self.player.time() }
+    pub fn seek(&mut self, to: f64) {
+        let to = to.clamp(0.0, self.p.duration());
+        // Standing still, the clock only remembers the place
+        self.player.play(to, 0.0);
+        self.player.stop();
+        self.post.ctx.request_repaint();
+    }
+    pub fn play(&mut self, rate: f64) {
+        let d = self.p.duration();
+        if d <= 0.0 { return; }
+        let mut at = self.time();
+        if rate > 0.0 && at >= d - 0.02 { at = 0.0; }
+        self.player.play(at, rate);
+    }
+    pub fn toggle(&mut self) { if self.player.playing() { let at = self.time(); self.player.stop(); self.seek(at); } else { self.play(1.0); } }
+    pub fn step(&mut self, frames: f64) { let t = self.time(); let f = self.p.fps; self.player.stop(); self.seek(((t * f).round() + frames) / f); }
+
+    pub fn chosen(&self) -> Option<&Clip> { self.sel.first().and_then(|id| self.p.clip(id)) }
+    pub fn ids(&self) -> Vec<Id> { self.p.with_groups(&self.sel) }
+    pub fn split(&mut self) {
+        let at = self.time();
+        let ids: Vec<Id> = self.sel.iter().filter(|id| self.p.clip(id).is_some_and(|c| c.start + MIN_CLIP < at && c.end() - MIN_CLIP > at)).cloned().collect();
+        let new = self.edit(None, |p| p.split(if ids.is_empty() { None } else { Some(&ids) }, at));
+        if !ids.is_empty() && !new.is_empty() { self.sel = new; }
+    }
+    pub fn cut_side(&mut self, edge: Edge) {
+        let at = self.time();
+        let ids: Vec<Id> = if self.sel.is_empty() { self.p.tracks.iter().filter(|t| t.kind == TrackKind::Main).flat_map(|t| &t.clips).map(|c| c.id.clone()).collect() } else { self.sel.clone() };
+        let ids: Vec<Id> = ids.into_iter().filter(|id| self.p.clip(id).is_some_and(|c| c.start < at && c.end() > at)).collect();
+        let first = ids.first().and_then(|id| self.p.clip(id)).map(|c| c.start);
+        self.edit(None, |p| { for id in &ids { p.trim(id, edge, at); } });
+        // The main track closes the gap: the line stays on the same picture
+        if edge == Edge::Start && let (Some(s), Some(c)) = (first, ids.first().and_then(|id| self.p.clip(id))) && (c.start - s).abs() < 1e-3 { self.seek(s); }
+    }
+    pub fn delete(&mut self) { let ids = self.ids(); if !ids.is_empty() { self.edit(None, |p| p.delete(&ids)); self.sel.clear(); } }
+    pub fn copy(&mut self) { let ids = self.ids(); let v: Vec<Clip> = self.p.clips().filter(|c| ids.contains(&c.id)).cloned().collect(); if !v.is_empty() { self.clipboard = v; } }
+    pub fn paste(&mut self) { let at = self.time(); let list: Vec<Clip> = self.clipboard.iter().filter(|c| c.source.as_ref().is_none_or(|s| self.p.source(s).is_some())).cloned().collect(); if list.is_empty() { return; } let new = self.edit(None, |p| p.paste(&list, at)); if !new.is_empty() { self.sel = new; } }
+    /// Colours, effects, animation, size and place of the copied clip on the chosen ones
+    pub fn paste_look(&mut self) {
+        let Some(a) = self.clipboard.first().cloned() else { return };
+        let ids = self.sel.clone();
+        self.edit(None, |p| p.update(&ids, |c| {
+            if c.seen() && a.seen() { (c.colour, c.filter, c.effects, c.opacity, c.blend, c.anim_in, c.anim_out, c.transform, c.areas) = (a.colour, a.filter.clone(), a.effects.clone(), a.opacity, a.blend, a.anim_in, a.anim_out, a.transform, a.areas.clone()); }
+            if let (Some(x), Some(y)) = (&mut c.text, &a.text) { *x = TextStyle { content: std::mem::take(&mut x.content), ..y.clone() }; }
+        }));
+    }
+    pub fn duplicate(&mut self) { let ids = self.ids(); if ids.is_empty() { return; } let new = self.edit(None, |p| p.duplicate(&ids)); if !new.is_empty() { self.sel = new; } }
+    pub fn group(&mut self, on: bool) { let ids = self.ids(); let g = on.then(new_id); if ids.len() > 1 || !on { self.edit(None, |p| p.update(&ids, |c| c.group = g.clone())); } }
+
+    // Adding
+    pub fn pick_media(&mut self, sound: bool) {
+        self.post.run(move |post| {
+            let mut d = rfd::FileDialog::new().set_title(t("Import"));
+            let video = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "mts", "m2ts", "ts", "3gp", "wmv", "flv", "mpg", "mpeg", "ogv", "gif"];
+            let picture = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "avif", "heic"];
+            let audio = ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma", "aiff"];
+            let both = |v: &[&str]| v.iter().flat_map(|s| [s.to_string(), s.to_uppercase()]).collect::<Vec<_>>();
+            let all: Vec<&str> = if sound { audio.iter().chain(&video).copied().collect() } else { video.iter().chain(&picture).chain(&audio).copied().collect() };
+            d = d.add_filter(t("Media"), &both(&all)).add_filter(t("All files"), &["*"]);
+            if let Some(f) = d.pick_files() { read_files(post, f, None); }
+        });
+    }
+    pub fn import(&mut self, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>) { self.post.run(move |post| read_files(post, files, place)); }
+    /// Puts a file on the timeline. The first video decides the size of the picture.
+    pub fn place(&mut self, id: &str, at: f64, track: Option<&str>) {
+        let Some(s) = self.p.source(id).cloned() else { return };
+        let first = s.kind != SourceKind::Audio && !self.p.clips().any(|c| c.kind != ClipKind::Audio);
+        let c = Clip::new(match s.kind { SourceKind::Video => ClipKind::Video, SourceKind::Image => ClipKind::Image, SourceKind::Audio => ClipKind::Audio }, Some(&s));
+        let id = c.id.clone();
+        let fresh = self.p.width == 1920 && self.p.height == 1080 && self.p.fps == 30.0;
+        self.edit(None, |p| {
+            if first && fresh && s.width > 0 {
+                let k = (1080.0 / s.width.min(s.height) as f64).min(1.0);
+                let even = |v: u32| ((v as f64 * k / 2.0).round() as u32 * 2).max(16);
+                (p.width, p.height) = (even(s.width), even(s.height));
+                if s.fps > 45.0 { p.fps = s.fps.round().min(60.0); } else if s.fps > 1.0 { p.fps = (s.fps * 1000.0).round() / 1000.0; }
+            }
+            p.add_clip(c, track, at)
+        });
+        self.sel = vec![id];
+    }
+    pub fn add_text(&mut self, make: fn() -> (TextStyle, Option<Animation>, Option<Animation>, f64)) {
+        let (style, a, b, y) = make();
+        let mut c = Clip::new(ClipKind::Text, None);
+        (c.name, c.text, c.anim_in, c.anim_out, c.transform.y) = (String::new(), Some(style), a, b, y);
+        self.add(c);
+        self.side = Side::Text;
+        self.edit_text = true;
+    }
+    pub fn add(&mut self, c: Clip) { let at = self.time(); let id = c.id.clone(); if self.edit(None, |p| p.add_clip(c, None, at)) { self.sel = vec![id]; } }
+    pub fn add_shape(&mut self, kind: ShapeKind) {
+        let mut c = Clip::new(ClipKind::Shape, None);
+        let (w, h) = match kind { ShapeKind::Line => (0.5, 0.012), ShapeKind::Arrow => (0.45, 0.2), ShapeKind::Rectangle => (0.5, 0.3), ShapeKind::Bubble => (0.5, 0.32), _ => (0.35, 0.35) };
+        c.shape = Some(Shape { kind, width: w, height: h, fill: "#f2a33a".into(), outline: None, radius: 0.0 });
+        self.add(c);
+        self.side = Side::Shape;
+    }
+    /// Filter, effect or transition on the chosen clips; without one, a layer over everything
+    pub fn use_look(&mut self, id: &str) {
+        let ids: Vec<Id> = self.seen_ids();
+        let f = (!id.is_empty()).then(|| Filter { id: id.into(), strength: 1.0 });
+        if ids.is_empty() { if f.is_some() { let mut c = Clip::new(ClipKind::Adjust, None); c.filter = f; self.add(c); } return; }
+        self.edit(None, |p| p.update(&ids, |c| c.filter = f.clone()));
+    }
+    pub fn use_effect(&mut self, e: &EffectKind) {
+        let ids = self.seen_ids();
+        let new = Effect { id: e.id.into(), amount: e.default };
+        if ids.is_empty() { let mut c = Clip::new(ClipKind::Adjust, None); c.effects = vec![new]; self.add(c); return; }
+        self.edit(None, |p| p.update(&ids, |c| if let Some(k) = c.effects.iter().position(|x| x.id == new.id) { c.effects.remove(k); } else if c.effects.len() < 6 { c.effects.push(new.clone()); }));
+        self.side = Side::Effects;
+    }
+    fn seen_ids(&self) -> Vec<Id> { self.sel.iter().filter(|id| self.p.clip(id).is_some_and(|c| c.seen())).cloned().collect() }
+    /// The cut beside the chosen clip, or the one that is nearest to the line
+    pub fn use_transition(&mut self, name: TransitionName) {
+        let at = self.time();
+        let near = |id: &str| -> Option<Id> { let (tr, c) = self.p.find(id)?; let l = &self.p.tracks[tr].clips; if c > 0 && (l[c - 1].end() - l[c].start).abs() < 0.02 { return Some(l[c].id.clone()); } l.get(c + 1).filter(|n| (n.start - l[c].end()).abs() < 0.02).map(|n| n.id.clone()) };
+        let id = self.sel.first().and_then(|id| near(id)).or_else(|| self.p.tracks.iter().filter(|t| t.kind == TrackKind::Main).flat_map(|t| t.clips.windows(2)).filter(|w| (w[0].end() - w[1].start).abs() < 0.02).min_by(|a, b| (a[1].start - at).abs().total_cmp(&(b[1].start - at).abs())).map(|w| w[1].id.clone()));
+        let Some(id) = id else { self.toast(t("Put two clips side by side first."), true); return };
+        if !self.edit(None, |p| p.set_transition(&id, Some(Transition { name, duration: 0.8 }))) { self.toast(t("These clips are too short for a transition."), true); return; }
+        // Show it at once
+        if let Some(c) = self.p.clip(&id) { let s = c.start; self.seek((s - 0.9).max(0.0)); self.play(1.0); }
+    }
+    pub fn freeze(&mut self) {
+        let at = self.time();
+        let id = self.sel.iter().find(|id| self.p.clip(id).is_some_and(|c| c.kind == ClipKind::Video && c.start <= at && c.end() > at)).cloned().or_else(|| self.p.tracks.iter().find(|t| t.kind == TrackKind::Main).and_then(|t| t.clips.iter().find(|c| c.kind == ClipKind::Video && c.start <= at && c.end() > at)).map(|c| c.id.clone()));
+        let Some((c, s)) = id.and_then(|id| self.p.clip(&id).cloned()).and_then(|c| self.p.source_of(&c).cloned().map(|s| (c, s))) else { self.toast(t("Put the line on a video first."), true); return };
+        let time = vidiem_engine::scene::frame_time(&c, &s, at);
+        self.post.run(move |post| {
+            let picture = (|| -> anyhow::Result<Source> {
+                let mut v = media::Video::open(&s.path)?;
+                let f = v.at(time, |_| true)?.ok_or_else(|| anyhow::anyhow!("no picture"))?;
+                let (w, h, d) = f.small(s.height);
+                let to = files::media().join(format!("{}-{:.2}.png", Path::new(&s.name).file_stem().unwrap_or_default().to_string_lossy(), time));
+                image::save_buffer(&to, &d, w, h, image::ColorType::Rgba8)?;
+                media::probe(&to)
+            })();
+            post.say(Say::Frozen { clip: c.id, at, picture: picture.map_err(|e| e.to_string()) });
+        });
+    }
+    pub fn even(&mut self) {
+        for id in self.sel.clone() {
+            if let Some((c, s)) = self.p.clip(&id).and_then(|c| self.p.source_of(c).filter(|s| s.has_audio).map(|s| (c.clone(), s.clone()))) { self.post.run(move |post| { let v = vidiem_engine::sound::Mixer::default().even_volume(&c, &s); post.say(Say::Volume(c.id, v)); }); }
+        }
+    }
+    pub fn marker(&mut self) {
+        let at = round(self.time());
+        self.edit(None, |p| { let n = p.markers.len(); p.markers.retain(|m| (m.at - at).abs() > 0.05); if p.markers.len() == n { p.markers.push(Marker { at, name: String::new() }); p.markers.sort_by(|a, b| a.at.total_cmp(&b.at)); } p.changed = now_ms(); });
+    }
+
+    fn hear(&mut self) {
+        while let Ok(s) = self.from.try_recv() {
+            match s {
+                Say::Imported { sources, failed, place } => {
+                    let mut ids = vec![];
+                    if !sources.is_empty() { self.edit(None, |p| for s in sources { if let Some(o) = p.sources.iter().find(|o| o.path == s.path) { ids.push(o.id.clone()); } else { ids.push(s.id.clone()); p.sources.push(s); } p.changed = now_ms(); }); }
+                    if let Some((mut at, track)) = place { for id in ids { self.place(&id, at, track.as_deref()); if let Some(c) = self.chosen() { at = c.end(); } } }
+                    for f in failed { self.toast(f, true); }
+                }
+                Say::Subtitles(c) => self.add_cues(c),
+                Say::Relink(id, path) => self.relink(&id, &path),
+                Say::Opened(f) => self.open_file(&f),
+                Say::Folder(f) => { self.settings.export_folder = f.to_string_lossy().into(); let _ = self.settings.save(); }
+                Say::Export(s) => self.export_step(s),
+                Say::Captions(s) => self.captions_step(s),
+                Say::Frozen { clip, at, picture } => match picture { Ok(s) => { if let Some(id) = self.edit(None, |p| p.freeze(&clip, at, s, 2.0)) { self.sel = vec![id]; } } Err(e) => self.toast(e, true) },
+                Say::Volume(id, v) => { self.edit(None, |p| p.update(&[id], |c| { c.keys.remove(&KeyProperty::Volume); c.volume = round(v); })); }
+                Say::Clips(id, list) => self.cut_silence(&id, &list),
+                Say::Beats(id, b) => match b { Ok(list) => { let n = list.len(); self.edit(None, |p| { let Some(c) = p.clip(&id) else { return }; let (a, b) = (c.start, c.end()); p.markers.retain(|m| m.at < a || m.at > b); p.markers.extend(list.iter().map(|at| Marker { at: round(*at), name: String::new() })); p.markers.sort_by(|a, b| a.at.total_cmp(&b.at)); p.changed = now_ms(); }); self.toast(tf("{0} beats marked. Clips snap to them.", n), false); } Err(()) => self.toast(t("No clear beat was found."), true) },
+                Say::Done(s) => self.toast(s, false),
+                Say::Bad(s) => self.toast(s, true),
+            }
+        }
+    }
+    /// `list`: stretches of the timeline without speech
+    fn cut_silence(&mut self, id: &str, list: &[(f64, f64)]) {
+        if list.is_empty() { self.toast(t("No long pauses were found."), false); return; }
+        let Some(c) = self.p.clip(id).cloned() else { return };
+        let main = self.p.find(id).is_some_and(|(t, _)| self.p.tracks[t].kind == TrackKind::Main);
+        let mut seconds = 0.0;
+        self.edit(None, |p| for (a, b) in list.iter().rev() {
+            let (a, b) = (round(a.max(c.start)), round(b.min(c.end())));
+            if b - a < 0.05 { continue; }
+            seconds += b - a;
+            if main { p.cut_out(a, b); continue; }
+            // On other tracks only this clip is cut
+            let inside = |p: &Project| p.clips().find(|x| x.source == c.source && x.start < b - EPS && x.end() > a + EPS).map(|x| x.id.clone());
+            if let Some(x) = inside(p) { p.split(Some(&[x]), a); }
+            if let Some(x) = inside(p) { p.split(Some(&[x]), b); }
+            if let Some(x) = inside(p) { p.delete(&[x]); }
+        });
+        self.toast(tf("{0} seconds of silence were cut out. Ctrl+Z brings them back.", format!("{seconds:.1}")), false);
+    }
+    pub fn relink(&mut self, id: &str, path: &Path) {
+        match media::probe(path) {
+            Ok(n) => {
+                let Some(old) = self.p.source(id).cloned() else { return };
+                if n.kind != old.kind || (n.duration + 0.5 < old.duration) { self.toast(t("This file is of another kind or shorter than the old one."), true); return; }
+                // Other missing files are often in the same folder
+                let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                self.edit(None, |p| { for s in &mut p.sources { if s.id == id { *s = Source { id: s.id.clone(), ..n.clone() }; } else if !Path::new(&s.path).exists() { let q = dir.join(&s.name); if std::fs::metadata(&q).is_ok_and(|m| s.size == 0 || m.len() == s.size) { s.path = q.to_string_lossy().into(); } } } p.changed = now_ms(); });
+                for s in self.p.sources.clone() { self.thumbs.forget(&s.id); self.waves.forget(&s.id); }
+                self.player.forget();
+                self.preview.forget();
+            }
+            Err(e) => self.toast(e.to_string(), true),
+        }
+    }
+
+    fn keys(&mut self, ctx: &Context) {
+        if ctx.egui_wants_keyboard_input() || self.export.open || Popup::is_any_open(ctx) { return; }
+        let has = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let (n, c, s, cs) = (Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::COMMAND | Modifiers::SHIFT);
+        if has(cs, Key::Z) || has(c, Key::Y) { self.redo(); }
+        if has(c, Key::Z) { self.undo(); }
+        if has(c, Key::S) { self.p = Arc::new(Project { changed: now_ms(), ..(*self.p).clone() }); self.save_now(); self.toast(t("Saved"), false); }
+        if has(c, Key::I) { self.pick_media(false); }
+        if has(c, Key::E) { self.export.open = true; }
+        if has(cs, Key::V) { self.paste_look(); }
+        // The window library turns these three into events of their own
+        let (mut copy, mut cut, mut paste) = (false, false, false);
+        ctx.input(|i| for e in &i.events { match e { Event::Copy => copy = true, Event::Cut => cut = true, Event::Paste(_) => paste = true, _ => {} } });
+        if copy || has(c, Key::C) { self.copy(); }
+        if cut || has(c, Key::X) { self.copy(); self.delete(); }
+        if paste || has(c, Key::V) { self.paste(); }
+        if has(c, Key::D) { self.duplicate(); }
+        if has(c, Key::B) || has(n, Key::S) { self.split(); }
+        if has(cs, Key::G) { self.group(false); }
+        if has(c, Key::G) { self.group(true); }
+        if has(c, Key::A) { self.sel = self.p.tracks.iter().filter(|t| !t.locked).flat_map(|t| &t.clips).map(|c| c.id.clone()).collect(); }
+        if has(n, Key::Space) || has(n, Key::K) { self.toggle(); }
+        if has(n, Key::L) { let r = self.player.rate(); self.play(if r >= 1.0 { (r * 2.0).min(8.0) } else { 1.0 }); }
+        if has(n, Key::J) { let r = self.player.rate(); self.play(if r < 0.0 { (r * 2.0).max(-8.0) } else { -1.0 }); }
+        if has(n, Key::Delete) || has(n, Key::Backspace) { if self.stage.areas && self.side == Side::Areas { self.remove_area(); } else { self.delete(); } }
+        if has(n, Key::Q) { self.cut_side(Edge::Start); }
+        if has(n, Key::W) { self.cut_side(Edge::End); }
+        if has(n, Key::B) { self.blade = !self.blade; }
+        if has(n, Key::V) || has(n, Key::A) { self.blade = false; }
+        if has(n, Key::M) { self.marker(); }
+        if has(n, Key::T) { self.add_text(vidiem_core::ready::TITLES[0].make); }
+        if has(n, Key::N) { let on = !self.view.snap; self.view.snap = on; }
+        if has(n, Key::F) { self.full = !self.full; }
+        if has(n, Key::Escape) { if self.full { self.full = false; } else if self.blade { self.blade = false; } else if self.help { self.help = false; } else { self.sel.clear(); } }
+        if has(n, Key::Questionmark) || has(s, Key::Questionmark) || has(n, Key::F1) { self.help = !self.help; }
+        if has(n, Key::ArrowLeft) { self.step(-1.0); }
+        if has(n, Key::ArrowRight) { self.step(1.0); }
+        if has(s, Key::ArrowLeft) { let f = self.p.fps; self.step(-f); }
+        if has(s, Key::ArrowRight) { let f = self.p.fps; self.step(f); }
+        if has(n, Key::Home) { self.seek(0.0); }
+        if has(n, Key::End) { let d = self.p.duration(); self.seek(d); }
+        if has(n, Key::ArrowUp) { let at = self.time(); let to = self.p.snap_points(&[], None).into_iter().filter(|x| *x < at - 0.01).fold(0.0, f64::max); self.seek(to); }
+        if has(n, Key::ArrowDown) { let at = self.time(); let to = self.p.snap_points(&[], None).into_iter().filter(|x| *x > at + 0.01).fold(f64::INFINITY, f64::min); if to.is_finite() { self.seek(to); } }
+        if has(c, Key::Plus) || has(c, Key::Equals) { self.view.zoom_by = 1.4; }
+        if has(c, Key::Minus) { self.view.zoom_by = 1.0 / 1.4; }
+        if has(s, Key::Z) { self.view.fit = true; }
+    }
+
+    fn top(&mut self, ui: &mut Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(4.0);
+            ui.label(RichText::new("ViDiem").font(FontId::new(16.0, bold())).strong());
+            if tool(ui, i::HOUSE, t("All projects"), false).clicked() { self.go_home(); return; }
+            if tool_if(ui, i::UNDO_2, t("Undo (Ctrl+Z)"), false, self.history.can_undo()).clicked() { self.undo(); }
+            if tool_if(ui, i::REDO_2, t("Redo (Ctrl+Shift+Z)"), false, self.history.can_redo()).clicked() { self.redo(); }
+            let full = ui.max_rect();
+            let mut name = self.p.name.clone();
+            let w = 260.0f32.min(full.width() * 0.3);
+            let r = Rect::from_center_size(full.center(), vec2(w, 26.0));
+            let a = ui.put(r, TextEdit::singleline(&mut name).horizontal_align(Align::Center).frame(Frame::NONE).char_limit(80)).on_hover_text(t("Project name"));
+            if a.changed() { self.edit(Some("name"), |p| { p.name = name; p.changed = now_ms(); }); }
+            if a.lost_focus() { self.stop_run(); }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(4.0);
+                if main_button(ui, i::UPLOAD, t("Export"), false).clicked() { self.export.open = true; }
+                if ui.add(Button::new(if turkish() { "English" } else { "Türkçe" }).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text(t("Change the language")).clicked() { self.settings.turkish = !self.settings.turkish; set_turkish(self.settings.turkish); let _ = self.settings.save(); }
+                if tool(ui, i::KEYBOARD, t("Shortcuts"), self.help).clicked() { self.help = !self.help; }
+                self.project_menu(ui);
+            });
+        });
+    }
+    fn project_menu(&mut self, ui: &mut Ui) {
+        let a = tool(ui, i::SETTINGS, t("Project"), false);
+        Popup::menu(&a).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(260.0).show(|ui| {
+            head(ui, t("Picture"));
+            let (w, h) = (self.p.width, self.p.height);
+            ui.horizontal_wrapped(|ui| for (name, x, y) in [("16:9", 16, 9), ("9:16", 9, 16), ("1:1", 1, 1), ("4:5", 4, 5), ("4:3", 4, 3), ("3:4", 3, 4), ("21:9", 21, 9), ("2:1", 2, 1)] {
+                let on = (w as f64 / h as f64 - x as f64 / y as f64).abs() < 0.02;
+                if ui.selectable_label(on, name).clicked() { let s = w.min(h) as f64; let k = s / x.min(y) as f64; self.edit(None, |p| { p.width = (x as f64 * k / 2.0).round() as u32 * 2; p.height = (y as f64 * k / 2.0).round() as u32 * 2; p.changed = now_ms(); }); }
+            });
+            ui.label(RichText::new(format!("{w} × {h}")).color(DIM));
+            let mut f = self.p.fps;
+            if choice(ui, "fps", t("Pictures per second"), &mut f, &[(23.976, "23.976"), (24.0, "24"), (25.0, "25"), (29.97, "29.97"), (30.0, "30"), (50.0, "50"), (59.94, "59.94"), (60.0, "60")]) { self.edit(None, |p| { p.fps = f; p.changed = now_ms(); }); }
+            let mut b = self.p.background.clone();
+            if colour_row(ui, t("Background"), &mut b).changed { self.edit(Some("background"), |p| { p.background = b; p.changed = now_ms(); }); }
+            head(ui, t("Preview"));
+            let mut s = self.settings.sharp;
+            if choice(ui, "sharp", t("Sharpness"), &mut s, &[(0, t("Full")), (1, t("Half")), (2, t("Quarter"))]) { self.settings.sharp = s; let _ = self.settings.save(); }
+        });
+    }
+}
+
+fn read_files(post: &Post, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>) {
+    let (mut sources, mut failed) = (vec![], vec![]);
+    for f in files {
+        if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt") || e.eq_ignore_ascii_case("vtt")) {
+            match std::fs::read(&f) { Ok(b) => post.say(Say::Subtitles(vidiem_core::captions::parse_subtitles(&String::from_utf8_lossy(&b)))), Err(e) => failed.push(e.to_string()) }
+        } else { match media::probe(&f) { Ok(s) => sources.push(s), Err(e) => failed.push(e.to_string()) } }
+    }
+    post.say(Say::Imported { sources, failed, place });
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.hear();
+        #[cfg(feature = "driver")] self.drive(&ctx);
+        self.thumbs.poll(&ctx);
+        for e in self.preview.take_failed() { self.toast(e, true); }
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if !dropped.is_empty() { if !self.open { self.fresh(1920, 1080); } self.import(dropped, None); }
+        if self.open {
+            self.keys(&ctx);
+            if self.player.playing() { let (at, d) = (self.time(), self.p.duration()); if (self.player.rate() > 0.0 && at >= d) || (self.player.rate() < 0.0 && at <= 0.0) { self.player.stop(); self.seek(at); } ctx.request_repaint(); }
+            if self.full {
+                CentralPanel::default().frame(Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage(ui));
+            } else {
+                Panel::top("top").exact_size(46.0).frame(Frame::NONE.fill(PANEL).inner_margin(Margin::symmetric(8, 0))).show(ui, |ui| self.top(ui));
+                Panel::bottom("timeline").resizable(true).default_size(330.0).size_range(170.0..=700.0).frame(Frame::NONE.fill(PANEL)).show(ui, |ui| self.timeline(ui));
+                Panel::left("bin").resizable(true).default_size(360.0).size_range(300.0..=620.0).frame(Frame::NONE.fill(PANEL)).show(ui, |ui| self.bin(ui));
+                Panel::right("inspector").resizable(true).default_size(330.0).size_range(280.0..=480.0).frame(Frame::NONE.fill(PANEL)).show(ui, |ui| self.inspector(ui));
+                CentralPanel::default().frame(Frame::NONE.fill(BACK)).show(ui, |ui| self.stage(ui));
+            }
+            self.export_window(&ctx);
+            self.help_window(&ctx);
+            if self.p.changed != self.saved { if self.touched.elapsed() > Duration::from_millis(1200) && !self.player.playing() { self.save_now(); } else { ctx.request_repaint_after(Duration::from_millis(1300)); } }
+        } else { CentralPanel::default().frame(Frame::NONE.fill(BACK)).show(ui, |ui| self.home(ui)); }
+        self.show_toasts(&ctx);
+    }
+    fn on_exit(&mut self) { self.save_now(); self.player.stop(); self.preview.forget(); vidiem_engine::reader::finish(); }
+}
+impl App {
+    fn show_toasts(&mut self, ctx: &Context) {
+        self.toasts.retain(|t| t.until > Instant::now());
+        if self.toasts.is_empty() { return; }
+        ctx.request_repaint_after(Duration::from_millis(300));
+        egui::Area::new(egui::Id::new("toasts")).anchor(Align2::CENTER_TOP, vec2(0.0, 56.0)).order(Order::Tooltip).show(ctx, |ui| {
+            let mut gone = None;
+            for (n, k) in self.toasts.iter().enumerate() {
+                Frame::NONE.fill(RAISED).stroke(Stroke::new(1.0, if k.bad { RED } else { LINE })).corner_radius(8.0).inner_margin(Margin::symmetric(14, 9)).show(ui, |ui| { ui.set_max_width(520.0); if ui.add(Label::new(&k.text).wrap().sense(Sense::click())).clicked() { gone = Some(n); } });
+            }
+            if let Some(n) = gone { self.toasts.remove(n); }
+        });
+    }
+    fn help_window(&mut self, ctx: &Context) {
+        if !self.help { return; }
+        let r = Modal::new(egui::Id::new("help")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.horizontal(|ui| { ui.heading(t("Shortcuts")); ui.with_layout(Layout::right_to_left(Align::Center), |ui| if close(ui) { self.help = false; }); });
+            Grid::new("keys").num_columns(4).spacing(vec2(18.0, 8.0)).show(ui, |ui| for r in [
+                ["Space / K", "Play or pause", "S / Ctrl+B", "Split"], ["J / L", "Backwards / forwards, again for faster", "Q / W", "Cut off the left / right side"], ["← →", "One picture", "Del", "Delete"], ["Shift+← →", "One second", "B / V", "Blade / pointer"],
+                ["↑ ↓", "Previous or next cut", "Ctrl+C / X / V", "Copy, cut, paste"], ["Home / End", "Start / end", "Ctrl+Shift+V", "Paste the look only"], ["M", "Marker", "Ctrl+D", "Duplicate"], ["T", "Add text", "Ctrl+G", "Group (Shift: ungroup)"],
+                ["N", "Snapping", "Ctrl+Z", "Undo"], ["Ctrl+wheel", "Zoom the timeline", "Ctrl+I / E", "Import / export"], ["Shift+Z", "Show everything", "F", "Full screen"],
+            ] { for (n, k) in r.iter().enumerate() { if n % 2 == 0 { ui.label(RichText::new(*k).monospace().color(AMBER)); } else { ui.label(t(k)); } } ui.end_row(); });
+        });
+        if r.should_close() { self.help = false; }
+    }
+}

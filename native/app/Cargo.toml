@@ -9,3 +9,16 @@ eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
 anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+parking_lot.workspace = true
+crossbeam-channel.workspace = true
+wgpu = { version = "30", default-features = false }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+cpal = "0.18"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+[features]
+# Only for tests: takes commands from standard input and saves pictures of the window
+driver = []

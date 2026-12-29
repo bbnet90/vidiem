@@ -1,0 +1,341 @@
+A click puts the filter on the chosen clips.	Bir tıklamayla filtre seçili kliplere uygulanır.
+A few words more	Birkaç kelime daha
+Add	Ekle
+Add text	Yazı ekle
+Add transition	Geçiş ekle
+Align center	Ortaya hizala
+Align left	Sola hizala
+Align right	Sağa hizala
+All projects	Tüm projeler
+Amber Hour	Kehribar saati
+Animation	Animasyon
+Apply	Uygula
+Apricot Glow	Kayısı ışıltısı
+Audio	Ses
+Audio track	Ses izi
+Basic	Temel
+Blade	Jilet
+Blur	Bulanıklık
+Bold	Kalın
+Bold Pop	Kalın canlı
+Bottom	Alt
+Box opacity	Kutu opaklığı
+Bright note	Parlak not
+Brightness	Parlaklık
+Cancel	İptal
+Caption at {0}	{0} konumundaki altyazı
+Caption files	Altyazı dosyaları
+Captions	Altyazılar
+Celluloid Cyan	Selüloit camgöbeği
+Change the language	Dili değiştir
+Choose a clip that touches the one before it, then a transition.	Önceki klibe bitişik bir klip seç, sonra geçiş ekle.
+Choose a video or photo on the timeline first	Önce zaman çizelgesinden bir video veya fotoğraf seç
+Cinema	Sinema
+Circle	Daire
+Clean	Temiz
+Click or drag it to the timeline	Tıkla veya zaman çizelgesine sürükle
+Close	Kapat
+Close gaps on the main track	Ana izdeki boşlukları kapat
+Cold	Soğuk
+Colour	Renk
+Contrast	Kontrast
+Copper Dust	Bakır tozu
+Crisp Edge	Keskin kenar
+Cut off the left side	Sol tarafı kes
+Cut off the right side	Sağ tarafı kes
+Cut videos on your own computer. No account, no upload.	Videolarını kendi bilgisayarında kes. Hesap yok, yükleme yok.
+Darken	Koyulaştır
+Delete	Sil
+Delete key	Anahtarı sil
+Dissolve	Çözülme
+Double-click to reset	Sıfırlamak için çift tıkla
+Drag videos and photos here	Videoları ve fotoğrafları buraya sürükle
+Drop a video here, or choose one	Bir videoyu buraya bırak veya seç
+Duplicate	Çoğalt
+Duration	Süre
+Edit transition	Geçişi düzenle
+Editing tools	Düzenleme araçları
+Editorial	Editoryal
+Ember Night	Kor gece
+Export	Dışa aktar
+Export stopped	Dışa aktarma durduruldu
+Export video	Videoyu dışa aktar
+Fade	Solma
+Fade in	Belirme
+Fade out	Kaybolma
+Faded Print	Soluk baskı
+Fill picture	Görüntüyü doldur
+Film	Film
+Filters	Filtreler
+Fit	Sığdır
+Fjord Blue	Fiyort mavisi
+Flip X	Yatay çevir
+Flip Y	Dikey çevir
+Freeze frame at the playhead	Oynatma çubuğunda kareyi dondur
+Full screen	Tam ekran
+Glacier Air	Buzul havası
+Glitch	Bozulma
+Glow	Parlama
+Grain	Gren
+Grain Reel	Grenli makara
+Graphite Soft	Yumuşak grafit
+Halide Warm	Sıcak halid
+Height of the timeline	Zaman çizelgesi yüksekliği
+Hide track	İzi gizle
+High	Yüksek
+Highlights	Açık tonlar
+Honey Fade	Bal solması
+Image	Görsel
+Import videos and photos	Video ve fotoğraf içe aktar
+Ink Noir	Kara mürekkep
+Inspector tabs	Ayar sekmeleri
+It is kept in this computer's password store and only used for captions. You pay OpenRouter for what you use.	Bu bilgisayarın parola deposunda saklanır ve yalnızca altyazı için kullanılır. OpenRouter'a kullandığın kadar ödersin.
+Italic	İtalik
+Key	Anahtar
+Kind	Tür
+Left	Sol
+Length in seconds	Saniye cinsinden süre
+Length: {0}	Süre: {0}
+Letter spacing	Harf aralığı
+Lighten	Aydınlat
+Line height	Satır yüksekliği
+Line width	Satır genişliği
+Listening… {0} of {1}	Dinleniyor… {0} / {1}
+Lock track	İzi kilitle
+Look at this!	Şuna bak!
+MP4 with H.264 picture and AAC sound. It plays almost everywhere.	H.264 görüntülü ve AAC sesli MP4. Neredeyse her yerde oynatılır.
+Made in {0}	{0} sürdü
+Main track	Ana iz
+Make captions from the speech	Konuşmadan altyazı oluştur
+Media	Medya
+Mixed	Karışık
+Model	Model
+Mono	Mono
+Mood	Hava
+Moss Shade	Yosun gölgesi
+Move this project to the wastebasket?	Bu proje çöp kutusuna taşınsın mı?
+Move to the wastebasket	Çöp kutusuna taşı
+Multiply	Çarpma
+Mute track	İzin sesini kapat
+Muted	Sessiz
+Muted Matte	Soluk mat
+Name	Ad
+Name tag	İsim etiketi
+Neon Rain	Neon yağmur
+New project	Yeni proje
+Next keyframe for {0}	{0} için sonraki anahtar kare
+No filter	Filtre yok
+No speech was found	Konuşma bulunamadı
+None	Yok
+Normal	Normal
+Offset X	X kaydırma
+Offset Y	Y kaydırma
+One frame back	Bir kare geri
+One frame forward	Bir kare ileri
+Opacity	Opaklık
+Open an SRT file	SRT dosyası aç
+OpenRouter did not answer: {0}	OpenRouter yanıt vermedi: {0}
+OpenRouter key	OpenRouter anahtarı
+Outlined	Dış çizgili
+Overlay	Bindirme
+Overlay track	Bindirme izi
+Padding	İç boşluk
+Panels	Paneller
+Pick colour	Renk seç
+Pick {0} from picture	Görüntüden {0} seç
+Picture	Görüntü
+Pill	Kapsül
+Platinum Warm	Sıcak platin
+Play or pause	Oynat veya duraklat
+Playback speed	Oynatma hızı
+Player	Oynatıcı
+Pop	Sıçrama
+Position X	X konumu
+Position Y	Y konumu
+Preparing the sound…	Ses hazırlanıyor…
+Preparing…	Hazırlanıyor…
+Previous keyframe for {0}	{0} için önceki anahtar kare
+Progress	İlerleme
+Project	Proje
+Project name	Proje adı
+Put the playhead on a clip first	Önce oynatma çubuğunu bir klibin üzerine getir
+Redo	Yinele
+Remove	Kaldır
+Remove transition	Geçişi kaldır
+Reset {0}	Sıfırla: {0}
+Right	Sağ
+Rotation	Döndürme
+Roundness	Yuvarlaklık
+Saturation	Doygunluk
+Save	Kaydet
+Save as SRT	SRT olarak kaydet
+Saved	Kaydedildi
+Scale	Ölçek
+Screen	Ekran
+Selection	Seçim
+Separate the sound	Sesi ayır
+Settings of the chosen clip	Seçili klibin ayarları
+Shadows	Gölgeler
+Sharpen	Keskinleştir
+Shortcuts	Kısayollar
+Show everything	Her şeyi göster
+Show in folder	Klasörde göster
+Show track	İzi göster
+Silver Tone	Gümüş ton
+Size	Boyut
+Slate Mist	Kurşuni sis
+Slide down	Aşağı kaydır
+Slide left	Sola kaydır
+Slide right	Sağa kaydır
+Slide up	Yukarı kaydır
+Small file	Küçük dosya
+Small line	Küçük satır
+Snapping	Yapışma
+Soft Lift	Yumuşak aydınlık
+Softness	Yumuşaklık
+Sound	Ses
+Speed	Hız
+Spin	Dönme
+Split at the playhead	Oynatma çubuğunda böl
+Spoken language	Konuşulan dil
+Still of {0}	{0} karesi
+Stop	Durdur
+Strength	Yoğunluk
+Temperature	Sıcaklık
+Text	Yazı
+Text content	Yazının içeriği
+Text track	Metin izi
+The OpenRouter key is missing or wrong	OpenRouter anahtarı eksik veya hatalı
+The file is not where it was: {0}	Dosya eski yerinde değil: {0}
+The sound is sent to OpenRouter with your own key. Videos and pictures are not sent.	Ses, kendi anahtarınla OpenRouter'a gönderilir. Videolar ve görseller gönderilmez.
+The timeline is empty	Zaman çizelgesi boş
+The video is still being made. Stop it first.	Video hâlâ oluşturuluyor. Önce durdur.
+There is no sound on the timeline yet	Zaman çizelgesinde henüz ses yok
+There is not enough credit on the OpenRouter account	OpenRouter hesabında yeterli bakiye yok
+Things to add	Eklenecekler
+This model cannot do captions	Bu model altyazı oluşturamaz
+Through black	Siyahtan geçiş
+Through white	Beyazdan geçiş
+Timeline	Zaman çizelgesi
+Timeline clips	Zaman çizelgesi klipleri
+Timeline ruler	Zaman çizelgesi cetveli
+Tint	Renk tonu
+Title	Başlık
+Toggle keyframe for {0}	{0} için anahtar kareyi aç/kapat
+Tolerance	Tolerans
+Too many requests. Try again in a minute.	Çok fazla istek. Bir dakika sonra tekrar dene.
+Top	Üst
+Transition	Geçiş
+Transitions	Geçişler
+Trim end	Sonu kırp
+Trim start	Başı kırp
+Turn 90°	90° döndür
+Typewriter	Daktilo
+Undo	Geri al
+Unlock track	İzin kilidini aç
+Unmute track	İzin sesini aç
+Untitled	Adsız
+Velvet Dusk	Kadife akşam
+Video	Video
+Vignette	Vinyet
+Vivid Day	Canlı gün
+Volume	Ses düzeyi
+WOW	VAY
+Warm	Sıcak
+Whole clip	Tüm klip
+Width	Genişlik
+Winter Glass	Kış camı
+Wipe left	Sola süpürme
+Wipe right	Sağa süpürme
+You can also drop files on the window. They stay where they are and are never changed.	Dosyaları pencereye de bırakabilirsin. Oldukları yerde kalırlar ve hiç değiştirilmezler.
+Your text	Yazın
+Your title	Başlığın
+Your video is ready	Videon hazır
+Your videos and photos stay where they are.	Videoların ve fotoğrafların oldukları yerde kalır.
+Zoom	Yakınlaştırma
+Zoom in	Yakınlaştır
+Zoom of the timeline	Zaman çizelgesi yakınlaştırması
+Zoom out	Uzaklaştır
+{0} captions added	{0} altyazı eklendi
+{0} clips selected	{0} klip seçildi
+{0} files are not where they were	{0} dosya eski yerinde değil
+{0} hex colour	{0} hex rengi
+{0} percent, about {1} left	Yüzde {0}, yaklaşık {1} kaldı
+{0} value	{0} değeri
+{0} {1}, {2} to {3}	{0} {1}, {2} ile {3} arası
+Name\nWhat they do	Ad\nNe yaptığı
+English	English
+Picture size	Görüntü boyutu
+Frame rate	Kare hızı
+Background	Arka plan
+Transform	Konum ve boyut
+Framing	Kadraj
+Blurred background	Bulanık arka plan
+Blend mode	Karışım modu
+Crop	Kırp
+Copy	Kopyala
+Freeze this picture	Bu kareyi dondur
+Mute	Sesi kapat
+Detect by itself	Kendisi algılasın
+Import music or sound	Müzik veya ses içe aktar
+Light	Işık
+Effects	Efektler
+Looks	Filtreler
+Green screen	Yeşil perde
+Remove background colour	Arka plan rengini kaldır
+Key colour	Kaldırılacak renk
+In	Giriş
+Out	Çıkış
+Back 5 seconds / pause / play	5 saniye geri / duraklat / oynat
+One frame back or forward	Bir kare geri veya ileri
+One second back or forward	Bir saniye geri veya ileri
+Start or end	Başa veya sona git
+Split all tracks	Tüm izleri böl
+Cut off everything left or right of the playhead	Çubuğun solunu veya sağını kes
+Blade / choose	Jilet / seçim
+Undo or redo	Geri al veya yinele
+Copy, cut, paste, duplicate	Kopyala, kes, yapıştır, çoğalt
+Close gaps / snapping	Boşlukları kapat / yapışma
+Zoom the timeline in, out, fit	Zaman çizelgesini yakınlaştır, uzaklaştır, sığdır
+Import	İçe aktar
+Save now	Şimdi kaydet
+Content	İçerik
+Use for all captions	Tüm altyazılara uygula
+Style presets	Hazır stiller
+Font	Yazı tipi
+Highlight colour	Vurgu rengi
+Outline	Kenar çizgisi
+Show outline	Kenar çizgisini göster
+Shadow	Gölge
+Show shadow	Gölgeyi göster
+Box	Kutu
+Show box	Kutuyu göster
+Areas	Bölgeler
+Area {0}	Bölge {0}
+Add ellipse	Elips ekle
+Add rectangle	Dikdörtgen ekle
+Change the colours of only one part of the picture. Drag the shape on the picture to place it.	Görüntünün yalnızca bir bölümünün renklerini değiştir. Yerleştirmek için şekli görüntünün üzerinde sürükle.
+Soft edge	Yumuşak kenar
+Outside the shape	Şeklin dışı
+Delete this area	Bu bölgeyi sil
+Look	Filtre
+Record your voice from the playhead	Çubuğun olduğu yerden sesini kaydet
+Voice recording	Ses kaydı
+Save this picture	Bu kareyi kaydet
+Video (MP4)	Video (MP4)
+Only the sound (M4A)	Yalnızca ses (M4A)
+Everything	Tamamı
+Only the chosen clips	Yalnızca seçili klipler
+File	Dosya
+Part	Bölüm
+Your sound is ready	Ses dosyan hazır
+Click to find it	Bulmak için tıkla
+This is another kind of file	Bu başka türde bir dosya
+Quieter while others speak	Başkası konuşurken kısılsın
+Loudness while others speak	Konuşma sırasındaki ses
+Remove noise	Gürültüyü azalt
+Even out the loudness	Ses yüksekliğini dengele
+The pitch follows the speed	Ses tonu hızla değişsin
+Volume: {0}%	Ses: %{0}
+Making a light copy of {0}, so that it plays smoothly	Akıcı oynasın diye {0} için hafif bir kopya hazırlanıyor
+Show only this area (mask)	Yalnızca bu bölgeyi göster (maske)
