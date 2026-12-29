@@ -15,7 +15,7 @@ const SPEECH: [(&str, &str); 15] = [("", "Detect by itself"), ("tr", "Türkçe")
 
 pub enum Step { Part(usize, usize), Heard(f64), Loaded(f64), Ready, Done(Id, Vec<Cue>, Option<f64>), Failed(String) }
 #[derive(Default)]
-pub struct State { busy: Option<(Arc<AtomicBool>, String)>, kit: Option<bool>, key: String, find: String, put: String }
+pub struct State { busy: Option<(Arc<AtomicBool>, String)>, kit: Option<bool>, own: Option<vidiem_engine::hear::Own>, key: String, find: String, put: String }
 
 fn ask(key: &str, body: &serde_json::Value) -> Result<ReadAnswerOk, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(180))).build().into();
@@ -37,6 +37,7 @@ impl App {
         let stop = Arc::new(AtomicBool::new(false));
         self.captions.busy = Some((stop.clone(), t("Listening to the project…").into()));
         let (p, s) = (self.p.clone(), self.settings.clone());
+        let own = self.captions.own.clone().filter(|_| s.listen == "own");
         self.post.run(move |post| {
             let r = (|| -> Result<(Vec<Cue>, Option<f64>), String> {
                 let mut q = (*p).clone();
@@ -46,7 +47,11 @@ impl App {
                 let sound = vidiem_engine::sound::Mixer::default().speech(&q, 0.0, q.duration());
                 if let Some(kit) = kit {
                     post.say(Say::Captions(Step::Heard(0.0)));
-                    let (words, _) = vidiem_engine::hear::words(&kit, &fetch::place(fetch::model(&s.listen)), &s.speech, &sound, &stop, |x| post.say(Say::Captions(Step::Heard(x)))).map_err(|e| tf("The speech could not be recognised: {0}", e))?;
+                    let heard = |x| post.say(Say::Captions(Step::Heard(x)));
+                    let (words, _) = match &own {
+                        Some(o) => vidiem_engine::hear::words_own(&kit, o, &s.speech, &sound, &stop, heard),
+                        None => vidiem_engine::hear::words(&kit, &fetch::place(fetch::model(&s.listen)), &s.speech, &sound, &stop, heard),
+                    }.map_err(|e| tf("The speech could not be recognised: {0}", e))?;
                     if words.is_empty() { return Err(t("No speech was found").into()); }
                     let r = TranscriptResult { text: String::new(), segments: None, words: Some(words) };
                     return Ok((make_cues(&r, 0.0, &CueOptions { max_chars: 42, max_seconds: 5.0, duration: q.duration() }), None));
@@ -152,6 +157,13 @@ impl App {
             if *say == tf("Recognising the speech: {0}", "0%") { dim(ui, t("The first time takes a little longer.")); }
             if ui.button(t("Stop")).clicked() { stop.store(true, Relaxed); self.captions.busy = None; }
         } else {
+            if self.captions.kit.is_none() {
+                self.captions.own = vidiem_engine::hear::own();
+                // What is there already comes first, as long as nothing else was downloaded
+                let l = &mut self.settings.listen;
+                if self.captions.own.is_none() { if l == "own" { *l = "turbo".into(); } }
+                else if l != "own" && !fetch::here(fetch::model(l)) { *l = "own".into(); }
+            }
             let mut s = self.settings.clone();
             let kit = self.captions.kit.get_or_insert_with(|| vidiem_engine::hear::kit().is_some());
             if *kit { choice(ui, "where", t("Where"), &mut s.online, &[(false, t("On this computer")), (true, "OpenRouter")]); } else { s.online = true; }
@@ -159,8 +171,12 @@ impl App {
             let list: Vec<(usize, &str)> = SPEECH.iter().enumerate().map(|(n, x)| (n, t(x.1))).collect();
             if choice(ui, "speech", t("Spoken language"), &mut l, &list) { s.speech = SPEECH[l].0.into(); }
             if !s.online {
-                let mut m = vidiem_engine::hear::MODELS.iter().position(|m| m.id == s.listen).unwrap_or(0);
-                if choice(ui, "listen", t("Model"), &mut m, &[(0, t("Best (0.6 GB)")), (1, t("Small (0.2 GB), more mistakes"))]) { s.listen = vidiem_engine::hear::MODELS[m].id.into(); }
+                let mine = self.captions.own.as_ref().map(|o| tf("Your own Whisper ({0})", &o.name));
+                let mut list = vec![("turbo", t("Best (0.6 GB)")), ("small", t("Small (0.2 GB), more mistakes"))];
+                if let Some(m) = &mine { list.insert(0, ("own", m)); }
+                let mut m = list.iter().position(|m| m.0 == s.listen).unwrap_or(0);
+                let names: Vec<(usize, &str)> = list.iter().enumerate().map(|(n, x)| (n, x.1)).collect();
+                if choice(ui, "listen", t("Model"), &mut m, &names) { s.listen = list[m].0.into(); }
             } else if !s.key.is_empty() {
                 let mut m = MODELS.iter().position(|m| *m == s.model).unwrap_or(0);
                 if choice(ui, "model", t("Model"), &mut m, &[(0, "Whisper v3 Turbo"), (1, "Whisper v3"), (2, "Whisper 1")]) { s.model = MODELS[m].into(); }
@@ -168,10 +184,11 @@ impl App {
             if s.model != self.settings.model || s.speech != self.settings.speech || s.listen != self.settings.listen || (*kit && s.online != self.settings.online) { self.settings = s.clone(); let _ = self.settings.save(); }
             if !s.online {
                 let m = fetch::model(&s.listen);
-                if fetch::here(m) {
+                let own = s.listen == "own";
+                if own || fetch::here(m) {
                     if main_button(ui, i::CAPTIONS, t("Make captions"), true).clicked() && self.p.duration() > 0.0 { self.start_captions(); }
                     dim(ui, t("Works without the internet. The sound never leaves this computer."));
-                    if ui.small_button(t("Delete the speech model")).clicked() { if let Err(e) = fetch::remove(m) { self.toast(e.to_string(), true); } }
+                    if !own && ui.small_button(t("Delete the speech model")).clicked() { if let Err(e) = fetch::remove(m) { self.toast(e.to_string(), true); } }
                 } else {
                     if main_button(ui, i::CAPTIONS, t("Download the speech model"), true).clicked() { self.load_model(); }
                     dim(ui, t("Needed only once, from huggingface.co. After that it works without the internet, and the sound never leaves this computer."));

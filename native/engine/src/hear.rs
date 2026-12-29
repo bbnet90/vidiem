@@ -23,19 +23,62 @@ const VOICES: &str = "ggml-silero-v6.2.0.bin";
 /// The folder with the listening program and the file that finds voices. None: not installed.
 pub fn kit() -> Option<PathBuf> { crate::people::folders().into_iter().find(|f| f.join(PROGRAM).is_file() && f.join(VOICES).is_file()) }
 
+/// A faster-whisper that the user has already, with its model: nothing has to be downloaded then
+#[derive(Clone, Debug, PartialEq)]
+pub struct Own { pub python: PathBuf, pub model: PathBuf, pub name: String }
+/// Looks where pip, pipx, uv and Hugging Face put their files. Reads names only and starts nothing.
+pub fn own() -> Option<Own> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let set = |n: &str| std::env::var_os(n).map(PathBuf::from);
+    let hub = set("HF_HUB_CACHE").or_else(|| set("HF_HOME").map(|h| h.join("hub"))).unwrap_or_else(|| home.join(".cache/huggingface/hub"));
+    own_in(&home, &hub)
+}
+fn inside(d: &Path) -> Vec<PathBuf> { let mut v: Vec<PathBuf> = std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect(); v.sort(); v }
+fn own_in(home: &Path, hub: &Path) -> Option<Own> {
+    let share = home.join(".local/share");
+    let python = [home.to_path_buf(), share.clone(), share.join("pipx/venvs"), share.join("uv/tools"), home.join(".virtualenvs"), home.join(".local")].iter().flat_map(|d| inside(d)).chain([home.join(".local")])
+        .find(|v| inside(&v.join("lib")).iter().any(|l| l.join("site-packages/faster_whisper").is_dir()) && v.join("bin/python").exists()).map(|v| v.join("bin/python"))?;
+    // The one that hears best. Those for English only and the smallest ones are not worth it.
+    let good = ["large-v3-turbo", "large-v3", "large-v2", "large", "turbo", "medium", "small"];
+    let (_, model, name) = inside(hub).into_iter().filter_map(|d| {
+        let whole = d.file_name()?.to_str()?.strip_prefix("models--")?.to_lowercase();
+        if !whole.contains("whisper") || whole.contains("distil") || whole.ends_with(".en") { return None; }
+        let rank = good.iter().position(|g| whole.contains(g))?;
+        let m = inside(&d.join("snapshots")).into_iter().find(|s| ["model.bin", "config.json", "tokenizer.json"].iter().all(|f| s.join(f).exists()))?;
+        Some((rank, m, good[rank].to_string()))
+    }).min()?;
+    Some(Own { python, model, name })
+}
+const OWN: &str = include_str!("own.py");
+
+/// All words, recognised by the user's own faster-whisper
+pub fn words_own(kit: &Path, own: &Own, language: &str, sound: &[f32], stop: &AtomicBool, mut step: impl FnMut(f64)) -> Result<(Vec<TranscriptWord>, String)> {
+    twice(stop, &mut step, |slow, step| {
+        let mut c = Command::new(&own.python);
+        c.args(["-I", "-c", OWN]).arg(kit.join(PROGRAM)).arg(kit.join(VOICES)).arg(&own.model).arg(if language.is_empty() { "auto" } else { language });
+        if slow { c.arg("cpu"); }
+        run(c, "faster-whisper", sound, stop, step)
+    })
+}
 /// All words with their times in `sound` (mono, 16000 Hz), and the language. `step` hears how much is done, 0 to 1.
 pub fn words(kit: &Path, model: &Path, language: &str, sound: &[f32], stop: &AtomicBool, mut step: impl FnMut(f64)) -> Result<(Vec<TranscriptWord>, String)> {
-    match run(kit, model, language, sound, false, stop, &mut step) {
-        // Without a graphics card that fits, or without enough memory on it, the processor does it: slower, the same words
-        Err(e) if !stop.load(Relaxed) => { step(0.0); run(kit, model, language, sound, true, stop, &mut step).map_err(|f| anyhow!("{f} ({e})")) }
+    twice(stop, &mut step, |slow, step| {
+        let mut c = Command::new(kit.join(PROGRAM));
+        c.arg(model).arg(kit.join(VOICES)).arg(if language.is_empty() { "auto" } else { language });
+        if slow { c.arg("cpu"); }
+        run(c, PROGRAM, sound, stop, step)
+    })
+}
+type Heard = Result<(Vec<TranscriptWord>, String)>;
+/// Without a graphics card that fits, or without enough memory on it, the processor does it: slower, the same words
+fn twice(stop: &AtomicBool, step: &mut dyn FnMut(f64), go: impl Fn(bool, &mut dyn FnMut(f64)) -> Heard) -> Heard {
+    match go(false, step) {
+        Err(e) if !stop.load(Relaxed) => { step(0.0); go(true, step).map_err(|f| anyhow!("{f} ({e})")) }
         r => r,
     }
 }
-fn run(kit: &Path, model: &Path, language: &str, sound: &[f32], slow: bool, stop: &AtomicBool, step: &mut dyn FnMut(f64)) -> Result<(Vec<TranscriptWord>, String)> {
-    let mut c = Command::new(kit.join(PROGRAM));
-    c.arg(model).arg(kit.join(VOICES)).arg(if language.is_empty() { "auto" } else { language });
-    if slow { c.arg("cpu"); }
-    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context(PROGRAM)?;
+fn run(mut c: Command, name: &str, sound: &[f32], stop: &AtomicBool, step: &mut dyn FnMut(f64)) -> Heard {
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context(name.to_string())?;
     let (mut to, from, mut bad) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let r = std::thread::scope(|s| {
         // If it ends early, writing fails; what it said about that is read below
@@ -60,7 +103,7 @@ fn run(kit: &Path, model: &Path, language: &str, sound: &[f32], slow: bool, stop
         let why = why.join().unwrap_or_default();
         if stop.load(Relaxed) { bail!("stopped"); }
         let end = end?;
-        if !whole || odd || !end.success() { bail!("{}", if why.is_empty() { format!("{PROGRAM}: {end}") } else { why }); }
+        if !whole || odd || !end.success() { bail!("{}", if why.is_empty() { format!("{name}: {end}") } else { why }); }
         Ok((out, spoken))
     });
     r
@@ -88,6 +131,27 @@ mod tests {
     }
     const PART: &str = r#"echo '{"done":0.5,"language":"tr","words":[[1.0,1.5,0.9," Merhaba"],[1.5,2,0.9," dünya."]]}'"#;
     fn go(d: &Path, stop: &AtomicBool, seen: &mut Vec<f64>) -> Result<(Vec<TranscriptWord>, String)> { let r = words(d, Path::new("m"), "", &vec![0.1; 300_000], stop, |x| seen.push(x)); let _ = std::fs::remove_dir_all(d); r }
+    #[test] fn finds_the_whisper_that_is_there() {
+        let d = std::env::temp_dir().join(format!("vidiem-own-{}", std::process::id()));
+        let (hub, venv) = (d.join("hub"), d.join(".local/share/speech"));
+        let model = |n: &str, files: &[&str]| { let m = hub.join(format!("models--{n}/snapshots/1")); std::fs::create_dir_all(&m).unwrap(); for f in files { std::fs::write(m.join(f), "").unwrap(); } m };
+        let all = ["model.bin", "config.json", "tokenizer.json"];
+        model("x--faster-whisper-small", &all); model("x--faster-distil-whisper-large-v3", &all); model("x--faster-whisper-tiny", &all);
+        model("x--faster-whisper-large-v3", &all[1..]); // a download that never ended
+        let best = model("x--faster-whisper-large-v3-turbo", &all);
+        assert_eq!(own_in(&d, &hub), None, "models alone are not enough");
+        std::fs::create_dir_all(venv.join("lib/python3.14/site-packages/faster_whisper")).unwrap();
+        std::fs::create_dir_all(venv.join("bin")).unwrap(); std::fs::write(venv.join("bin/python"), "").unwrap();
+        assert_eq!(own_in(&d, &hub), Some(Own { python: venv.join("bin/python"), model: best, name: "large-v3-turbo".into() }));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test] fn uses_the_whisper_that_is_there() {
+        let d = fake("own", &format!("[ \"$1 $2\" = '-I -c' ] || exit 3\n[ \"$7\" = tr ] || exit 4\ncat >/dev/null\n{PART}\necho '{{\"end\":true}}'"));
+        let o = Own { python: d.join(PROGRAM), model: d.join("m"), name: String::new() };
+        let r = words_own(&d, &o, "tr", &[0.0; 100], &AtomicBool::new(false), |_| ());
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(r.unwrap().0.len(), 2);
+    }
     #[test] fn reads_the_words() {
         let d = fake("ok", &format!("[ $(wc -c) = 1200000 ] || exit 3\n[ \"$3\" = auto ] || exit 4\n{PART}\necho '{{\"end\":true}}'"));
         let mut seen = vec![];

@@ -1,6 +1,7 @@
 // vidiem-listen: finds the spoken words in a sound, on this computer only.
 //
 //   vidiem-listen MODEL VOICE_MODEL LANGUAGE|auto [cpu]  < sound (mono, 16000 Hz, 32 bit float)
+//   vidiem-listen --parts VOICE_MODEL  < sound: only where somebody speaks, for another recogniser
 //
 // One JSON line for every part: {"done":0.25,"language":"tr","words":[[start,end,sure,"word"],...]}
 // and {"end":true} at the end. It is a program of its own, so that a failing graphics driver
@@ -124,7 +125,8 @@ static bool goodbye(const std::string & t) {
 }
 
 int main(int n, char ** arg) {
-    if (n < 4) return fail("vidiem-listen MODEL VOICE_MODEL LANGUAGE|auto [cpu] < sound");
+    const bool only = n == 3 && !strcmp(arg[1], "--parts");
+    if (n < 4 && !only) return fail("vidiem-listen MODEL VOICE_MODEL LANGUAGE|auto [cpu] < sound");
     whisper_log_set(quiet, nullptr);
     std::vector<float> sound;
     { std::vector<float> b(1 << 16); size_t k; while ((k = fread(b.data(), sizeof(float), b.size(), stdin)) > 0) sound.insert(sound.end(), b.begin(), b.begin() + k); }
@@ -139,6 +141,17 @@ int main(int n, char ** arg) {
     for (auto & s : said) {
         if (parts.empty() || s.to - parts.back().front().from > 28.0 || s.from - parts.back().back().to > 4.0) parts.push_back({});
         parts.back().push_back(s);
+    }
+    if (only) {
+        std::string o = "{\"parts\":[";
+        char b[80];
+        for (size_t i = 0; i < parts.size(); i++) {
+            o += i ? ",[" : "[";
+            for (size_t k = 0; k < parts[i].size(); k++) { snprintf(b, sizeof b, "%s[%.2f,%.2f,%s]", k ? "," : "", parts[i][k].from, parts[i][k].to, parts[i][k].sure ? "true" : "false"); o += b; }
+            o += "]";
+        }
+        puts((o + "]}").c_str());
+        return 0;
     }
     if (parts.empty()) { puts("{\"end\":true}"); return 0; }
 
