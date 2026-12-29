@@ -8,7 +8,7 @@ use vidiem_core::model::{Area, Id, Shadow, Shape, TextStyle};
 use std::sync::Arc;
 use vidiem_core::{edit::*, model::{self, *}};
 
-pub const HEAD: f32 = 118.0;
+pub const HEAD: f32 = 142.0;
 const RULER: f32 = 26.0;
 const GAP: f32 = 4.0;
 const EDGE: f32 = 7.0;
@@ -344,6 +344,7 @@ impl App {
             if put(&mut ui, if k.locked { i::LOCK } else { i::LOCK_OPEN }, "Lock the track", k.locked) { self.edit(None, |p| { p.tracks[n].locked = !k.locked; touch(p); }); }
             if k.kind != TrackKind::Audio && put(&mut ui, if k.hidden { i::EYE_OFF } else { i::EYE }, "Hide the track", k.hidden) { self.edit(None, |p| { p.tracks[n].hidden = !k.hidden; touch(p); }); }
             if k.kind != TrackKind::Text && put(&mut ui, if k.muted { i::VOLUME_X } else { i::VOLUME_2 }, "Mute the track", k.muted) { self.edit(None, |p| { p.tracks[n].muted = !k.muted; touch(p); }); }
+            if k.kind != TrackKind::Text && put(&mut ui, i::HEADPHONES, "Hear only this track", k.solo) { self.edit(None, |p| { p.tracks[n].solo = !k.solo; touch(p); }); }
         }
     }
 

@@ -66,7 +66,21 @@ impl App {
     fn media(&mut self, ui: &mut Ui, sound: bool) {
         ui.scope(|ui| { ui.set_width(ui.available_width() - 8.0); if main_button(ui, i::PLUS, t(if sound { "Import music and sounds" } else { "Import videos and photos" }), true).clicked() { self.pick_media(sound); } });
         ui.add_space(4.0);
-        let list: Vec<Source> = self.p.sources.iter().filter(|s| (s.kind == SourceKind::Audio) == sound).cloned().collect();
+        let mut list: Vec<Source> = self.p.sources.iter().filter(|s| (s.kind == SourceKind::Audio) == sound).cloned().collect();
+        if list.len() > 1 {
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 130.0;
+                ui.add_sized(vec2(w, 26.0), TextEdit::singleline(&mut self.search).hint_text(t("Search")));
+                let mut o = self.settings.order;
+                let list = [(0, t("As added")), (1, t("Name")), (2, t("Length"))];
+                ComboBox::from_id_salt("order").width(112.0).selected_text(list[o.min(2) as usize].1).show_ui(ui, |ui| for (k, n) in list { ui.selectable_value(&mut o, k, n); });
+                if o != self.settings.order { self.settings.order = o; let _ = self.settings.save(); }
+            });
+            let find = self.search.to_lowercase();
+            list.retain(|s| s.name.to_lowercase().contains(&find));
+            match self.settings.order { 1 => list.sort_by_cached_key(|s| s.name.to_lowercase()), 2 => list.sort_by(|a, b| b.duration.total_cmp(&a.duration)), _ => {} }
+            if list.is_empty() { dim(ui, t("Nothing was found.")); return; }
+        }
         if list.is_empty() { ui.add_space(20.0); ui.vertical_centered(|ui| { ui.label(RichText::new(if sound { i::MUSIC } else { i::FILM }).font(icon_font(34.0)).color(LINE)); dim(ui, t("Click an imported file to put it at the line, or drag it to the timeline.")); }); return; }
         let used: std::collections::HashSet<Id> = self.p.clips().filter_map(|c| c.source.clone()).collect();
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

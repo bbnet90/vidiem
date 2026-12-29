@@ -126,6 +126,36 @@ pub struct Area {
     pub colour: Colour,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<Filter>,
+    /// When it follows something: second of the source, x, y, enlargement
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<[f64; 4]>,
+}
+impl Area {
+    /// As it is at a second of the source
+    pub fn now(&self, second: f64) -> Area {
+        let mut a = self.clone();
+        let l = &self.path;
+        if l.is_empty() { return a; }
+        let n = l.partition_point(|q| q[0] <= second);
+        let v = if n == 0 { l[0] } else if n == l.len() { l[n - 1] } else { let (p, q) = (l[n - 1], l[n]); let k = (second - p[0]) / (q[0] - p[0]).max(1e-9); std::array::from_fn(|i| p[i] + (q[i] - p[i]) * k) };
+        (a.x, a.y) = (v[1] as f32, v[2] as f32);
+        a.width *= v[3] as f32;
+        a.height *= v[3] as f32;
+        a
+    }
+    pub fn follow(&mut self, mut path: Vec<[f64; 4]>) {
+        path.retain(|q| q.iter().all(|v| v.is_finite()) && q[3] > 0.0);
+        path.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        self.path = path;
+    }
+    /// Changed by hand at a second of the source: the whole way is moved along
+    pub fn put(&mut self, second: f64, to: Area) {
+        let now = self.now(second);
+        let (dx, dy) = ((to.x - now.x) as f64, (to.y - now.y) as f64);
+        for q in &mut self.path { q[1] += dx; q[2] += dy; }
+        let (w, h) = (self.width * to.width / now.width.max(1e-4), self.height * to.height / now.height.max(1e-4));
+        *self = Area { width: w, height: h, path: std::mem::take(&mut self.path), ..to };
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +302,12 @@ pub struct Clip {
     /// 0-1: how much steady noise is taken away
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clean: Option<f32>,
+    /// Low, middle and high sounds, -1 to 1
+    #[serde(default, skip_serializing_if = "flat")]
+    pub equal: [f32; 3],
+    /// Another voice or a room
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Effect>,
     #[serde(default = "one")]
     pub opacity: f64,
     #[serde(default)]
@@ -288,6 +324,9 @@ pub struct Clip {
     pub colour: Colour,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<Filter>,
+    /// Curves, single colours and a colour table
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Box<crate::tone::Tone>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chroma: Option<ChromaKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -336,6 +375,9 @@ pub struct Track {
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "no")]
     pub locked: bool,
+    /// Only the tracks with this mark are heard
+    #[serde(default, skip_serializing_if = "no")]
+    pub solo: bool,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Marker { pub at: f64, #[serde(default)] pub name: String }
@@ -361,6 +403,7 @@ pub struct Project {
     #[serde(default = "always", skip_serializing_if = "yes")]
     pub magnet: bool,
 }
+fn flat(v: &[f32; 3]) -> bool { *v == [0.0; 3] }
 fn always() -> bool { true }
 
 pub fn now_ms() -> f64 {
@@ -377,6 +420,8 @@ impl Project {
     pub fn duration(&self) -> f64 {
         self.tracks.iter().filter_map(|t| t.clips.last()).map(Clip::end).fold(0.0, f64::max)
     }
+    /// The tracks that make a sound: not the muted ones, and only the "solo" ones when there are any
+    pub fn heard(&self) -> impl Iterator<Item = &Track> { let solo = self.tracks.iter().any(|t| t.solo); self.tracks.iter().filter(move |t| !t.muted && (t.solo || !solo)) }
     pub fn source(&self, id: &str) -> Option<&Source> { self.sources.iter().find(|s| s.id == id) }
     pub fn source_of(&self, c: &Clip) -> Option<&Source> { c.source.as_deref().and_then(|id| self.source(id)) }
     /// Track number and clip number
@@ -424,6 +469,9 @@ impl Project {
                 c.transform.rotation = fine(c.transform.rotation, -3600.0, 3600.0, 0.0);
                 c.areas.truncate(MAX_AREAS);
                 c.curve.retain(|q| q.at.is_finite() && q.speed.is_finite());
+                for v in &mut c.equal { *v = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }; }
+                if let Some(x) = &mut c.tone { x.repair(); }
+                for a in &mut c.areas { let l = std::mem::take(&mut a.path); a.follow(l); }
                 for q in &mut c.curve { q.speed = q.speed.clamp(0.1, 10.0); }
                 c.curve.sort_by(|a, b| a.at.total_cmp(&b.at));
                 c.curve.dedup_by(|b, a| b.at - a.at < 1e-3);
@@ -445,7 +493,7 @@ impl Project {
 }
 
 impl Track {
-    pub fn new(kind: TrackKind) -> Self { Self { id: new_id(), kind, clips: vec![], muted: false, hidden: false, locked: false } }
+    pub fn new(kind: TrackKind) -> Self { Self { id: new_id(), kind, clips: vec![], muted: false, hidden: false, locked: false, solo: false } }
 }
 
 impl Clip {
@@ -457,8 +505,8 @@ impl Clip {
         };
         Self {
             id: new_id(), kind, source: source.map(|s| s.id.clone()), name: source.map(|s| s.name.clone()).unwrap_or_default(), start: 0.0, duration: round(duration), input: 0.0, speed: 1.0,
-            curve: vec![], reverse: false, volume: 1.0, fade_in: 0.0, fade_out: 0.0, muted: false, pitch: false, duck: None, clean: None, opacity: 1.0, transform: Transform::default(), crop: None,
-            fit: Fit::Contain, blur_back: false, blend: Blend::Normal, colour: Colour::default(), filter: None, chroma: None, areas: vec![], effects: vec![], anim_in: None, anim_out: None, transition: None,
+            curve: vec![], reverse: false, volume: 1.0, fade_in: 0.0, fade_out: 0.0, muted: false, pitch: false, duck: None, clean: None, equal: [0.0; 3], voice: None, opacity: 1.0, transform: Transform::default(), crop: None,
+            fit: Fit::Contain, blur_back: false, blend: Blend::Normal, colour: Colour::default(), filter: None, tone: None, chroma: None, areas: vec![], effects: vec![], anim_in: None, anim_out: None, transition: None,
             keys: BTreeMap::new(), text: None, shape: None, words: vec![], caption: false, cutout: false, steady: 0.0, group: None, off: false,
         }
     }

@@ -40,7 +40,7 @@ fn main() {
     let mut v = vec![];
     for shape in [AreaShape::Ellipse, AreaShape::Rectangle, AreaShape::Linear, AreaShape::Mirror, AreaShape::Heart, AreaShape::Star] {
         let mut p = base.clone(); let mut b = Track::new(TrackKind::Overlay); let mut c = c2.clone(); c.start = 0.0; c.transform.rotation = 10.0; c.transform.scale = 0.8;
-        c.areas = vec![Area { id: new_id(), shape, x: 0.5, y: 0.5, width: 0.6, height: 0.8, rotation: 0.0, feather: 0.1, outside: false, cut: true, colour: Colour::default(), filter: None }];
+        c.areas = vec![Area { id: new_id(), shape, x: 0.5, y: 0.5, width: 0.6, height: 0.8, rotation: 0.0, feather: 0.1, outside: false, cut: true, colour: Colour::default(), path: vec![], filter: None }];
         b.clips = vec![c]; p.tracks.push(b); v.push((p, 1.0));
     }
     for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse, ShapeKind::Triangle, ShapeKind::Star, ShapeKind::Heart, ShapeKind::Arrow, ShapeKind::Line, ShapeKind::Bubble] {
@@ -53,7 +53,7 @@ fn main() {
         match i { 0 => c.colour.blur = 0.5, 1 => c.colour.sharpen = 1.0, 2 => { c.fit = Fit::Contain; c.transform.scale = 0.6; c.blur_back = true; } 3 => c.crop = Some(Crop { left: 0.3, top: 0.1, right: 0.1, bottom: 0.2 }), 4 => c.transform.flip_x = true, 5 => c.chroma = Some(ChromaKey { colour: "#00ff00".into(), tolerance: 0.4, softness: 0.2 }),
             6 => { let mut b = Track::new(TrackKind::Overlay); let mut a = Clip::new(ClipKind::Adjust, None); a.filter = Some(Filter { id: "ember-night".into(), strength: 1.0 }); a.areas = vec![]; b.clips = vec![a]; p.tracks.push(b); }
             7 => { let mut b = Track::new(TrackKind::Overlay); let mut a = c2.clone(); a.start = 0.0; a.blend = Blend::Screen; b.clips = vec![a]; p.tracks.push(b); }
-            8 => { c.areas = vec![Area { id: new_id(), shape: AreaShape::Ellipse, x: 0.3, y: 0.5, width: 0.4, height: 0.7, rotation: 0.0, feather: 0.3, outside: true, cut: false, colour: Colour { saturation: -1.0, blur: 0.4, ..Default::default() }, filter: None }]; }
+            8 => { c.areas = vec![Area { id: new_id(), shape: AreaShape::Ellipse, x: 0.3, y: 0.5, width: 0.4, height: 0.7, rotation: 0.0, path: vec![], feather: 0.3, outside: true, cut: false, colour: Colour { saturation: -1.0, blur: 0.4, ..Default::default() }, filter: None }]; }
             _ => { c.transform.rotation = 30.0; c.transform.scale = 0.5; } }
         v.push((p, 1.0));
     }

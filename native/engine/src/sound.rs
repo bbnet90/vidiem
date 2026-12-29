@@ -8,6 +8,7 @@ use ff::ffi;
 use ffmpeg_next as ff;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use crate::voice::{Effects, Tone, Voice};
 use vidiem_core::model::*;
 
 pub const RATE: usize = 48000;
@@ -150,17 +151,18 @@ pub fn gain_at(c: &Clip, time: f64) -> f32 {
     if c.fade_out > 0.0 && left < c.fade_out { g *= ((left / c.fade_out).max(0.0) * quarter).sin(); }
     g as f32
 }
+fn voiced(c: &Clip) -> bool { c.equal != [0.0; 3] || c.voice.as_ref().is_some_and(|v| v.amount > 0.0 && Voice::of(&v.id) != Voice::None) }
 fn heard<'a>(p: &'a Project, from: f64, to: f64) -> impl Iterator<Item = (&'a Clip, &'a Source)> {
-    p.tracks.iter().filter(|t| !t.muted).flat_map(|t| &t.clips).filter(move |c| !c.off && !c.muted && c.start < to && c.end() > from).filter_map(|c| p.source_of(c).filter(|s| s.has_audio).map(|s| (c, s)))
+    p.heard().flat_map(|t| &t.clips).filter(move |c| !c.off && !c.muted && c.start < to && c.end() > from).filter_map(|c| p.source_of(c).filter(|s| s.has_audio).map(|s| (c, s)))
 }
 
 #[derive(Default)]
-pub struct Mixer { files: HashMap<Id, Option<SoundFile>>, noise: HashMap<Id, Option<Arc<Vec<f32>>>> }
+pub struct Mixer { files: HashMap<Id, Option<SoundFile>>, noise: HashMap<Id, Option<Arc<Vec<f32>>>>, /** Effects with a memory, and the sample each one expects next */ voices: HashMap<Id, (Effects, i64)>, bare: bool }
 
 impl Mixer {
     fn file(&mut self, s: &Source) -> Option<&mut SoundFile> { self.files.entry(s.id.clone()).or_insert_with(|| SoundFile::open(&s.path).ok()).as_mut() }
     /// After a file was found again somewhere else
-    pub fn forget(&mut self) { self.files.clear(); self.noise.clear(); }
+    pub fn forget(&mut self) { self.files.clear(); self.noise.clear(); self.voices.clear(); }
 
     /// Left and right samples from sample number `first` of the timeline. Loud peaks are rounded off instead of cracking.
     pub fn mix(&mut self, p: &Project, first: i64, n: usize) -> Pair {
@@ -172,8 +174,12 @@ impl Mixer {
             // Everything that is not lowered itself counts as speech, also just before and after this stretch
             let (before, after) = ((DUCK_BEFORE * R).round() as usize, (DUCK_AFTER * R).round() as usize);
             let loud: Vec<_> = heard(p, from - DUCK_BEFORE, to + DUCK_AFTER).filter(|x| x.0.duck.is_none()).collect();
+            // The wide look jumps back every time, which effects with a memory cannot do: it is taken without them
+            self.bare = true;
             let speech = self.layer(&loud, first - before as i64, n + before + after);
-            out = [speech[0][before..before + n].to_vec(), speech[1][before..before + n].to_vec()];
+            self.bare = false;
+            out = if loud.iter().any(|x| voiced(x.0)) { let l: Vec<_> = parts.iter().copied().filter(|x| x.0.duck.is_none()).collect(); self.layer(&l, first, n) }
+                else { [speech[0][before..before + n].to_vec(), speech[1][before..before + n].to_vec()] };
             for x in parts.iter().filter(|x| x.0.duck.is_some()) {
                 let music = self.layer(&[*x], first, n);
                 let g = duck_gains(&speech[0], &speech[1], first, n, x.0.duck.unwrap_or(1.0) as f64, R);
@@ -213,21 +219,7 @@ impl Mixer {
         let b = (((c.end() * R).floor() as i64) - first).clamp(0, n as i64) as usize;
         if b <= a { return; }
         let many = b - a;
-        // Seconds of the clip at the first sample
-        let local = |i: usize| (first + i as i64) as f64 / R - c.start;
-        let plain = c.curve.is_empty() && !c.reverse;
-        let got = if plain && c.speed == 1.0 {
-            let from = ((c.input + local(a)) * R).round() as i64;
-            self.load(c, s, from, many)
-        } else if plain && !c.pitch {
-            let zero = (c.input * R).round() as i64;
-            let f0 = (local(a) * R).round() as i64;
-            let need = source_needed(f0, many, c.speed, R);
-            let from = (need.from * R).floor() as i64;
-            let [l, r] = self.load(c, s, zero + from, ((need.to * R).ceil() as i64 - from).max(0) as usize);
-            let (l, r) = stretch_block(&l, &r, from as f64 / R, f0, many, c.speed, R);
-            [l, r]
-        } else { self.warp(c, s, (local(a) * R).round() as i64, many) };
+        let got = if voiced(c) && !self.bare { self.voice(c, s, first + a as i64, many) } else { self.raw(c, s, first + a as i64, many) };
         const STEP: usize = 64;
         let mut i = 0;
         while i < many {
@@ -237,6 +229,40 @@ impl Mixer {
             for side in 0..2 { for j in 0..k { out[side][a + i + j] += got[side].get(i + j).copied().unwrap_or(0.0) * (g + (h - g) * j as f32 / STEP as f32); } }
             i += k;
         }
+    }
+    /// With the voice and the tone. After a jump the effects first hear a little of what came before.
+    fn voice(&mut self, c: &Clip, s: &Source, at: i64, n: usize) -> Pair {
+        let tone = Tone { low: c.equal[0], mid: c.equal[1], high: c.equal[2] };
+        let (kind, amount) = c.voice.as_ref().map_or((Voice::None, 0.0), |v| (Voice::of(&v.id), v.amount));
+        let known = self.voices.remove(&c.id).filter(|e| e.1 == at && e.0.same(tone, kind, amount));
+        let mut e = match known { Some(e) => e.0, None => {
+            let mut e = Effects::new(tone, kind, amount);
+            let before = (at - (c.start * R).ceil() as i64).clamp(0, RATE as i64 / 2);
+            if before > 0 { let [mut l, mut r] = self.raw(c, s, at - before, before as usize); e.run(&mut l, &mut r); }
+            e
+        } };
+        let [mut l, mut r] = self.raw(c, s, at, n);
+        e.run(&mut l, &mut r);
+        if self.voices.len() > 64 { self.voices.clear(); }
+        self.voices.insert(c.id.clone(), (e, at + n as i64));
+        [l, r]
+    }
+    /// Samples of the clip at its speed, from sample number `at` of the timeline
+    fn raw(&mut self, c: &Clip, s: &Source, at: i64, many: usize) -> Pair {
+        let local = at as f64 / R - c.start;
+        let plain = c.curve.is_empty() && !c.reverse;
+        if plain && c.speed == 1.0 {
+            let from = ((c.input + local) * R).round() as i64;
+            self.load(c, s, from, many)
+        } else if plain && !c.pitch {
+            let zero = (c.input * R).round() as i64;
+            let f0 = (local * R).round() as i64;
+            let need = source_needed(f0, many, c.speed, R);
+            let from = (need.from * R).floor() as i64;
+            let [l, r] = self.load(c, s, zero + from, ((need.to * R).ceil() as i64 - from).max(0) as usize);
+            let (l, r) = stretch_block(&l, &r, from as f64 / R, f0, many, c.speed, R);
+            [l, r]
+        } else { self.warp(c, s, (local * R).round() as i64, many) }
     }
     /// Changing speed, backwards, or a pitch that follows the speed. `f0`: sample number in the clip.
     fn warp(&mut self, c: &Clip, s: &Source, f0: i64, n: usize) -> Pair {

@@ -11,7 +11,7 @@ use vidiem_engine::compositor::{Item, Layer};
 
 pub enum Hold { Move { from: Pos2, x: f64, y: f64 }, Scale { far: f32, scale: f64 }, Turn { from: f32, rotation: f64 }, AreaMove { from: Vec2, x: f32, y: f32 }, AreaSize, AreaTurn }
 #[derive(Default)]
-pub struct State { pub areas: bool, hold: Option<Hold>, guides: (bool, bool), size: (u32, u32), pub ms: f32, pub whole: Vec<f32>, pub late: u32, frames: u32, since: Option<Instant>, pub shown_fps: f32, pub picker: bool }
+pub struct State { pub areas: bool, hold: Option<Hold>, guides: (bool, bool), size: (u32, u32), pub ms: f32, pub whole: Vec<f32>, pub late: u32, frames: u32, since: Option<Instant>, pub shown_fps: f32, pub picker: bool, /** A box is being drawn around the thing that this clip will follow */ pub pin: Option<(Id, Option<Pos2>)> }
 
 fn corners(m: &[f64; 6], r: Rect, k: f32) -> [Pos2; 4] {
     let at = |u: f64, v: f64| pos2(r.left() + (m[4] + m[0] * u + m[2] * v) as f32 * k, r.top() + (m[5] + m[1] * u + m[3] * v) as f32 * k);
@@ -58,6 +58,7 @@ impl App {
         ui.painter().rect_filled(r, 0.0, Color32::BLACK);
         if let Some((id, _)) = &self.shown { ui.painter().image(*id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
         self.count(ui);
+        self.lines(ui.painter(), r);
         let a = ui.interact(room, ui.id().with("stage"), Sense::click_and_drag());
         if self.full { if a.clicked() { self.toggle(); } } else { self.touch(ui, &a, r, r.width() / w as f32); }
         ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(pos2(all.left(), all.bottom() - bar), all.max)), |ui| self.controls(ui, time));
@@ -98,6 +99,11 @@ impl App {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 2.0;
             if tool(ui, if self.full { i::MINIMIZE } else { i::MAXIMIZE }, t("Full screen (F)"), self.full).clicked() { self.full = !self.full; }
+            if tool(ui, i::REPEAT, t("Play again and again (Ctrl+Shift+L)"), self.settings.again).clicked() { self.settings.again = !self.settings.again; let _ = self.settings.save(); }
+            let a = tool(ui, i::GRID, t("Lines over the picture"), self.settings.lines > 0);
+            Popup::menu(&a).show(|ui| for (n, name) in [(0, "None"), (1, "Thirds"), (2, "Safe edge"), (3, "Covered by phone apps")] {
+                if ui.selectable_label(self.settings.lines == n, t(name)).clicked() { self.settings.lines = n; let _ = self.settings.save(); }
+            });
             if tool(ui, i::CAMERA, t("Save this picture"), false).clicked() { self.snapshot(); }
             // Loudness of both sides
             let (r, _) = ui.allocate_exact_size(vec2(60.0, 12.0), Sense::hover());
@@ -109,6 +115,21 @@ impl App {
                 ui.painter().rect_filled(Rect::from_min_size(q.min, vec2(q.width() * x, 4.0)), 2.0, if v > 0.97 { RED } else { Color32::from_rgb(0x86, 0xd6, 0xb8) });
             }
         });
+    }
+    /// Help lines; they are never in the finished video
+    fn lines(&self, p: &Painter, r: Rect) {
+        let at = |x: f32, y: f32| pos2(r.left() + r.width() * x, r.top() + r.height() * y);
+        let s = Stroke::new(1.0, Color32::from_white_alpha(110));
+        match self.settings.lines {
+            1 => for n in 1..3 { let v = n as f32 / 3.0; p.vline(at(v, 0.0).x, r.y_range(), s); p.hline(r.x_range(), at(0.0, v).y, s); },
+            2 => for v in [0.05, 0.1] { p.rect_stroke(Rect::from_min_max(at(v, v), at(1.0 - v, 1.0 - v)), 0.0, s, StrokeKind::Middle); },
+            // Roughly where short-video apps put the name, the text and the buttons
+            3 => {
+                let c = Color32::from_rgba_unmultiplied(0xd0, 0x40, 0x40, 60);
+                for (a, b) in if self.p.height > self.p.width { [((0.0, 0.0), (1.0, 0.09)), ((0.0, 0.8), (1.0, 1.0)), ((0.86, 0.4), (1.0, 0.8))] } else { [((0.0, 0.0), (1.0, 0.08)), ((0.0, 0.88), (1.0, 1.0)), ((0.0, 0.0), (0.0, 0.0))] } { p.rect_filled(Rect::from_min_max(at(a.0, a.1), at(b.0, b.1)), 0.0, c); }
+            }
+            _ => {}
+        }
     }
     fn snapshot(&mut self) {
         let (p, time, d, q) = (self.p.clone(), self.time(), self.state.device.clone(), self.state.queue.clone());
@@ -134,6 +155,19 @@ impl App {
                 let d = self.preview.compositor.read(target);
                 if let Some(c) = d.get((y.min(target.height as usize - 1) * target.width as usize + x.min(target.width as usize - 1)) * 4..).and_then(|v| v.first_chunk::<3>()) { let hex = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]); let ids = self.sel.clone(); self.edit(None, |p| p.update(&ids, |c| c.chroma = Some(ChromaKey { colour: hex.clone(), tolerance: 0.3, softness: 0.1 }))); }
                 self.stage.picker = false;
+            }
+            return;
+        }
+        if let Some((id, from)) = self.stage.pin.clone() {
+            if a.hovered() { ui.ctx().set_cursor_icon(CursorIcon::Crosshair); }
+            paint.text(r.center_top() + vec2(0.0, 16.0), Align2::CENTER_CENTER, t("Draw a box around the thing to follow (Esc: stop)"), FontId::proportional(14.0), AMBER);
+            if ui.input(|i| i.pointer.primary_pressed()) && a.is_pointer_button_down_on() { self.stage.pin = Some((id, Some(pointer))); return; }
+            let Some(from) = from else { return };
+            let q = Rect::from_two_pos(from, pointer).intersect(r);
+            paint.rect_stroke(q, 0.0, Stroke::new(2.0, AMBER), StrokeKind::Middle);
+            if !ui.input(|i| i.pointer.primary_down()) {
+                self.stage.pin = None;
+                if q.width() > 8.0 && q.height() > 8.0 { let to = |p: Pos2| pos2((p.x - r.left()) / r.width(), (p.y - r.top()) / r.height()); self.pin_clip(id, Rect::from_min_max(to(q.min), to(q.max))); }
             }
             return;
         }
@@ -228,7 +262,8 @@ impl App {
     }
     fn move_area(&mut self, id: &str, hold: &Hold, m: &[f64; 6], r: Rect, k: f32, p: Pos2) {
         let n = self.area;
-        let Some(a) = self.p.clip(id).and_then(|c| c.areas.get(n)).cloned() else { return };
+        let time = self.time();
+        let Some((a, second)) = self.p.clip(id).and_then(|c| { let s = c.source_time(time); c.areas.get(n).map(|a| (a.now(s), s)) }) else { return };
         let (ax, ay) = (vec2(m[0] as f32, m[1] as f32) * k, vec2(m[2] as f32, m[3] as f32) * k);
         // Screen to parts of the clip
         let to = |v: Vec2| vec2(v.dot(ax) / ax.length_sq().max(1.0), v.dot(ay) / ay.length_sq().max(1.0));
@@ -240,7 +275,7 @@ impl App {
             Hold::AreaTurn => { let d = to(p - mid); let v = vec2(d.x * ax.length(), d.y * ay.length()).angle().to_degrees() + 90.0; let near = (v / 45.0).round() * 45.0; b.rotation = if (v - near).abs() < 3.0 { near } else { v }; }
             _ => return,
         }
-        self.edit(Some("area"), |p| p.update(&[id.to_string()], |c| if let Some(x) = c.areas.get_mut(n) { *x = b.clone(); }));
+        self.edit(Some("area"), |p| p.update(&[id.to_string()], |c| if let Some(x) = c.areas.get_mut(n) { x.put(second, b.clone()); }));
     }
     fn draw_area(&self, paint: &Painter, l: &Layer, m: &[f64; 6], r: Rect, k: f32) {
         for (n, a) in l.clip.areas.iter().enumerate() {

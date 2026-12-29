@@ -21,6 +21,7 @@ struct Layer {
 @group(0) @binding(3) var t2: texture_2d<f32>;
 @group(0) @binding(4) var cutout: texture_2d<f32>;
 @group(0) @binding(5) var smp: sampler;
+@group(0) @binding(6) var table: texture_3d<f32>;
 
 struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) upright: vec2<f32>, @location(2) place: vec2<f32>, @location(3) picture: vec2<f32> }
 
@@ -155,6 +156,8 @@ const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
         }
         rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     }
+    // Curves, single colours and colour tables; the middle of the first and last cell are 0 and 1
+    if l.lift.w > 1.5 { rgb = textureSampleLevel(table, smp, (rgb * (l.lift.w - 1.0) + 0.5) / l.lift.w, 0.0).rgb; }
     let out = alpha * l.a.x;
     return vec4<f32>(rgb * out, out);
 }

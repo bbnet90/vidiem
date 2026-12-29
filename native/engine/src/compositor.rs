@@ -3,7 +3,9 @@ use crate::media::{Curve, Frame, Layout};
 use std::collections::HashMap;
 use std::sync::Arc;
 use vidiem_core::looks::{look, EFFECTS};
+use vidiem_core::lut::{Lut, read_cube};
 use vidiem_core::model::*;
+use vidiem_core::tone::{self, Tone};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const MAX_SLOTS: u64 = 1024;
@@ -56,6 +58,8 @@ struct LayerData { m: [f32; 4], c: [f32; 4], u: [f32; 4], v: [f32; 4], a: [f32; 
 struct Post { mode: u32, count: u32, amount: f32, time: f32, size: [f32; 2], a: [f32; 2], p: [f32; 4], q: [f32; 4], r: [f32; 4] }
 
 struct Uploaded { place: usize, /** Keeps the memory from being given to another picture */ _hold: Picture, textures: Vec<wgpu::Texture>, views: Vec<wgpu::TextureView>, used: u64 }
+/// Curves, single colours and the colour table of a clip as one small cube
+struct Baked { of: Box<Tone>, view: wgpu::TextureView, used: u64 }
 struct UploadedMask { place: usize, _hold: Arc<Mask>, texture: wgpu::Texture, view: wgpu::TextureView, used: u64 }
 
 pub struct Target { pub texture: wgpu::Texture, pub view: wgpu::TextureView, pub width: u32, pub height: u32 }
@@ -76,6 +80,8 @@ pub struct Compositor {
     slots: u64,
     pictures: HashMap<Id, Uploaded>,
     masks: HashMap<Id, UploadedMask>,
+    tables: HashMap<Id, Baked>,
+    no_table: wgpu::TextureView,
     spare: Vec<T>,
     empty: wgpu::TextureView,
     white: wgpu::TextureView,
@@ -83,7 +89,27 @@ pub struct Compositor {
     deep: bool,
 }
 
-struct Grade { colour: Colour, lift: [f32; 3], gamma: [f32; 3], gain: [f32; 3], mono: f32 }
+fn cube_view(device: &wgpu::Device, queue: &wgpu::Queue, l: &Lut) -> wgpu::TextureView {
+    let n = l.size as u32;
+    let size = wgpu::Extent3d { width: n, height: n, depth_or_array_layers: n };
+    let t = device.create_texture(&wgpu::TextureDescriptor { size, dimension: wgpu::TextureDimension::D3, ..texture(n, n, wgpu::TextureFormat::Rgba16Float, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST) });
+    let data: Vec<u16> = l.data.iter().flat_map(|c| [half(c[0]), half(c[1]), half(c[2]), 0x3c00]).collect();
+    queue.write_texture(t.as_image_copy(), bytemuck::cast_slice(&data), wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 8), rows_per_image: Some(n) }, size);
+    t.create_view(&Default::default())
+}
+/// 0 to 1 as a 16-bit float
+fn half(v: f32) -> u16 {
+    if !(v > 6.2e-5) { return 0; }
+    let b = v.min(1.0).to_bits() + 0x1000;
+    (((b >> 23) - 112) << 10 | (b >> 13) & 0x3ff) as u16
+}
+/// A .cube file, read once
+pub fn cube(path: &str) -> Option<Arc<Lut>> {
+    static READ: parking_lot::Mutex<Option<HashMap<String, Option<Arc<Lut>>>>> = parking_lot::Mutex::new(None);
+    READ.lock().get_or_insert_default().entry(path.into()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| read_cube(&String::from_utf8_lossy(&b)).ok()).map(Arc::new)).clone()
+}
+
+struct Grade { colour: Colour, lift: [f32; 3], gamma: [f32; 3], gain: [f32; 3], mono: f32, table: Option<wgpu::TextureView> }
 impl Grade {
     fn new(c: &Colour, filter: Option<&Filter>) -> Self {
         let l = filter.and_then(|f| look(&f.id).map(|l| (l, f.strength.clamp(0.0, 1.0))));
@@ -97,7 +123,7 @@ impl Grade {
                 tint: n(c.tint, e.tint, -1.0), highlights: n(c.highlights, e.highlights, -1.0), shadows: n(c.shadows, e.shadows, -1.0), sharpen: n(c.sharpen, e.sharpen, 0.0), blur: n(c.blur, e.blur, 0.0),
                 vignette: n(c.vignette, e.vignette, 0.0), grain: n(c.grain, e.grain, 0.0),
             },
-            lift: v(l.map(|l| l.0.lift), 0.0), gamma: v(l.map(|l| l.0.gamma), 1.0), gain: v(l.map(|l| l.0.gain), 1.0), mono: l.map_or(0.0, |l| l.0.mono * k),
+            lift: v(l.map(|l| l.0.lift), 0.0), gamma: v(l.map(|l| l.0.gamma), 1.0), gain: v(l.map(|l| l.0.gain), 1.0), mono: l.map_or(0.0, |l| l.0.mono * k), table: None,
         }
     }
     fn changes(&self) -> bool {
@@ -112,6 +138,7 @@ impl Grade {
         (d.c2[0], d.c2[1]) = (c.grain, self.mono);
         let four = |v: [f32; 3]| [v[0], v[1], v[2], 0.0];
         (d.lift, d.gamma, d.gain) = (four(self.lift), four(self.gamma), four(self.gain));
+        if self.table.is_some() { d.lift[3] = tone::SIZE as f32; }
     }
 }
 
@@ -186,7 +213,7 @@ impl Compositor {
         let tex = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None };
         let smp = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
         let data = |size: usize| wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: wgpu::BufferSize::new(size as u64) }, count: None };
-        let layer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("layer"), entries: &[data(size_of::<LayerData>()), tex(1), tex(2), tex(3), tex(4), smp(5)] });
+        let layer_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("layer"), entries: &[data(size_of::<LayerData>()), tex(1), tex(2), tex(3), tex(4), smp(5), wgpu::BindGroupLayoutEntry { ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D3, multisampled: false }, ..tex(6) }] });
         let post_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("post"), entries: &[data(size_of::<Post>()), tex(1), tex(2), smp(3)] });
         let picture = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("picture"), source: wgpu::ShaderSource::Wgsl(include_str!("picture.wgsl").into()) });
         let post = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(concat!(include_str!("post.wgsl"), include_str!("effects.wgsl")).into()) });
@@ -209,11 +236,12 @@ impl Compositor {
             queue.write_texture(t.as_image_copy(), &v, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: None }, t.size());
             t.create_view(&Default::default())
         };
+        let no_table = cube_view(device, queue, &Lut::plain(2));
         Self {
             pipes, layer_layout, post_layout, step, bytes: vec![], slots: 0,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             data: device.create_buffer(&wgpu::BufferDescriptor { label: Some("data"), size: step * MAX_SLOTS, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
-            pictures: HashMap::new(), masks: HashMap::new(), spare: vec![], empty: one([0; 4]), white: one([255; 4]), count: 0,
+            pictures: HashMap::new(), masks: HashMap::new(), tables: HashMap::new(), no_table, spare: vec![], empty: one([0; 4]), white: one([255; 4]), count: 0,
             deep: device.features().contains(wgpu::Features::TEXTURE_FORMAT_16BIT_NORM), device: device.clone(), queue: queue.clone(),
         }
     }
@@ -304,6 +332,16 @@ impl Compositor {
         self.masks.insert(key.clone(), UploadedMask { place, _hold: m.clone(), view: t.create_view(&Default::default()), texture: t, used: self.count });
     }
 
+    fn table(&mut self, c: &Clip) -> Option<wgpu::TextureView> {
+        let of = c.tone.as_ref().filter(|x| x.changes())?;
+        if let Some(b) = self.tables.get_mut(&c.id) && b.of == *of { b.used = self.count; return Some(b.view.clone()); }
+        let file = of.table.as_ref().and_then(|x| cube(&x.path));
+        let l = of.bake(file.as_deref());
+        let view = cube_view(&self.device, &self.queue, &l);
+        self.tables.insert(c.id.clone(), Baked { of: of.clone(), view: view.clone(), used: self.count });
+        Some(view)
+    }
+
     /// Draws one clip with its colours. `below`: the picture itself for clips that change everything below them.
     #[allow(clippy::too_many_arguments)]
     fn draw_layer(&mut self, e: &mut wgpu::CommandEncoder, l: &Layer, m: [f64; 6], grade: &Grade, opacity: f32, below: Option<&T>, to: &Target, clear: bool, time: f64) {
@@ -356,6 +394,7 @@ impl Compositor {
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(v(2)) },
             wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(mask) },
             wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(grade.table.as_ref().unwrap_or(&self.no_table)) },
         ] });
         let mut r = begin(e, &to.view, clear.then_some(wgpu::Color::TRANSPARENT));
         r.set_pipeline(&self.pipes.layer);
@@ -369,7 +408,8 @@ impl Compositor {
         let c = l.clip.clone();
         let s = moved(l);
         if s.opacity <= 0.0 { return; }
-        let grade = Grade::new(&c.colour, c.filter.as_ref());
+        let mut grade = Grade::new(&c.colour, c.filter.as_ref());
+        grade.table = self.table(&c);
         let adjust = l.picture.is_none();
         let m = if adjust { [w as f64, 0.0, 0.0, h as f64, w as f64 / 2.0, h as f64 / 2.0] } else { l.place(w as f64, h as f64) };
         if c.blur_back && !adjust {
@@ -471,6 +511,7 @@ impl Compositor {
         let now = self.count;
         self.pictures.retain(|_, u| u.used + 60 > now);
         self.masks.retain(|_, u| u.used + 60 > now);
+        self.tables.retain(|_, u| u.used + 600 > now);
         if self.count.is_multiple_of(120) { let keep = (w, h); self.spare.retain(|t| Arc::strong_count(t) > 1 || t.width == keep.0 && t.height == keep.1); }
         to
     }

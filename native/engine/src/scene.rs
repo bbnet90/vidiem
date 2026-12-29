@@ -72,6 +72,7 @@ impl Scene {
         let start = c.anim_in.map_or(1.0, |a| (into / a.duration.max(1e-3)).min(1.0));
         let end = c.anim_out.map_or(0.0, |a| (1.0 - left / a.duration.max(1e-3)).max(0.0));
         let mut l = Layer { picture: None, clip: Arc::new(c.clone()), transform, opacity: v(KeyProperty::Opacity) as f32, into: start as f32, out: end as f32, aspect: None, cutout: None, steady: None };
+        if c.areas.iter().any(|a| !a.path.is_empty()) { let s = c.source_time(at); let l2 = Arc::make_mut(&mut l.clip); l2.areas = c.areas.iter().map(|a| a.now(s)).collect(); }
         match c.kind {
             ClipKind::Audio => return None,
             ClipKind::Adjust => {}

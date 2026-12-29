@@ -23,8 +23,8 @@ const ANIMATIONS: [(AnimationName, &str); 11] = [(AnimationName::Fade, "Fade"), 
 
 impl App {
     /// Changes every chosen clip. Dragging is one step.
-    fn all(&mut self, r: Turned, name: &str, f: impl Fn(&mut Clip)) { if r.changed { let ids = self.sel.clone(); self.edit(Some(name), |p| p.update(&ids, &f)); } if r.released { self.stop_run(); } }
-    fn once(&mut self, f: impl Fn(&mut Clip)) { let ids = self.sel.clone(); self.edit(None, |p| p.update(&ids, &f)); }
+    pub fn all(&mut self, r: Turned, name: &str, f: impl Fn(&mut Clip)) { if r.changed { let ids = self.sel.clone(); self.edit(Some(name), |p| p.update(&ids, &f)); } if r.released { self.stop_run(); } }
+    pub fn once(&mut self, f: impl Fn(&mut Clip)) { let ids = self.sel.clone(); self.edit(None, |p| p.update(&ids, &f)); }
 
     pub fn inspector(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -118,6 +118,8 @@ impl App {
             if ui.button(t("Reset place")).clicked() { self.once(|c| { c.transform = Transform::default(); for k in [KeyProperty::X, KeyProperty::Y, KeyProperty::Scale, KeyProperty::Rotation] { c.keys.remove(&k); } }); }
         });
         let media = matches!(c.kind, ClipKind::Video | ClipKind::Image);
+        let time = self.time();
+        if self.below(&c.id, time).is_some() && ui.button(icon_text(i::CROSSHAIR, t("Follow something in the video"))).on_hover_text(t("The clip then moves with a thing in the video below it")).clicked() { self.player.stop(); self.stage.pin = Some((c.id.clone(), None)); }
         if media {
             let mut f = c.fit;
             if choice(ui, "fit", t("Fill"), &mut f, &[(Fit::Contain, t("Whole picture")), (Fit::Cover, t("Fill the screen"))]) { self.once(|c| c.fit = f); }
@@ -195,12 +197,13 @@ impl App {
         head(ui, t("Colour"));
         self.colour_sliders(ui, c.colour, "colour", |c, f| f(&mut c.colour));
         if ui.button(t("Reset colours")).clicked() { self.once(|c| { c.colour = Colour::default(); c.filter = None; }); }
+        self.tone(ui, c);
     }
     fn areas(&mut self, ui: &mut Ui, c: &Clip) {
         dim(ui, t("Change the colours of only one part of the picture, or show only that part. Drag the shape on the picture to place it."));
         let shapes = [(AreaShape::Ellipse, "Ellipse"), (AreaShape::Rectangle, "Rectangle"), (AreaShape::Linear, "Line"), (AreaShape::Mirror, "Strip"), (AreaShape::Heart, "Heart"), (AreaShape::Star, "Star")];
         ui.horizontal_wrapped(|ui| for (s, n) in shapes { if ui.add_enabled(c.areas.len() < MAX_AREAS, Button::new(format!("+ {}", t(n)))).clicked() {
-            let a = Area { id: new_id(), shape: s, x: 0.5, y: 0.5, width: 0.45, height: 0.5, rotation: 0.0, feather: 0.2, outside: false, cut: false, colour: Colour { brightness: 0.15, ..Default::default() }, filter: None };
+            let a = Area { id: new_id(), shape: s, x: 0.5, y: 0.5, width: 0.45, height: 0.5, rotation: 0.0, feather: 0.2, outside: false, cut: false, colour: Colour { brightness: 0.15, ..Default::default() }, filter: None, path: vec![] };
             let id = c.id.clone();
             self.edit(None, |p| p.update(&[id], |c| c.areas.push(a.clone())));
             self.area = c.areas.len();
@@ -223,6 +226,10 @@ impl App {
             self.filter_row(ui, a.filter.clone(), "area filter", move |c, f| if let Some(a) = c.areas.get_mut(n) { a.filter = f; });
             self.colour_sliders(ui, a.colour, "area", move |c, f| if let Some(a) = c.areas.get_mut(n) { f(&mut a.colour); });
         }
+        ui.horizontal(|ui| {
+            if c.kind == ClipKind::Video && ui.button(icon_text(i::CROSSHAIR, t("Follow what is inside"))).on_hover_text(t("The area then moves with the face or thing it covers")).clicked() { self.pin_area(); }
+            if !a.path.is_empty() && ui.button(t("Stop following")).clicked() { let s = c.source_time(self.time()); self.once(|c| if let Some(a) = c.areas.get_mut(n) { *a = a.now(s); a.path.clear(); }); }
+        });
         if ui.button(icon_text(i::TRASH_2, t("Delete this area"))).clicked() { self.remove_area(); }
     }
     fn effect_list(&mut self, ui: &mut Ui, c: &Clip) {
@@ -287,6 +294,19 @@ impl App {
         let mut v = c.fade_out;
         let r = slide(ui, t("Fade out"), &mut v, 0.0..=most, 0.0, 1.0, " s");
         self.all(r, "fade out", |c| c.fade_out = v);
+        head(ui, t("Tone"));
+        for (n, name) in ["Low sounds", "Middle sounds", "High sounds"].into_iter().enumerate() {
+            let mut v = c.equal[n] as f64 * 12.0;
+            let r = slide(ui, t(name), &mut v, -12.0..=12.0, 0.0, 1.0, " dB");
+            self.all(r, name, |c| c.equal[n] = (v / 12.0) as f32);
+        }
+        head(ui, t("Voice"));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+            if ui.selectable_label(c.voice.is_none(), t("None")).clicked() { self.once(|c| c.voice = None); }
+            for (id, _, name) in vidiem_engine::voice::VOICES { if ui.selectable_label(c.voice.as_ref().is_some_and(|v| v.id == id), t(name)).clicked() { self.once(|c| c.voice = Some(Effect { id: id.into(), amount: c.voice.as_ref().map_or(1.0, |v| v.amount) })); } }
+        });
+        if let Some(k) = &c.voice { let mut v = k.amount as f64; let r = slide(ui, t("Strength"), &mut v, 0.0..=1.0, 1.0, 100.0, " %"); self.all(r, "voice", |c| if let Some(k) = &mut c.voice { k.amount = v as f32; }); }
         head(ui, t("Clean"));
         let mut on = c.clean.is_some();
         if switch(ui, t("Take away noise"), &mut on).changed() { self.once(|c| c.clean = on.then_some(0.7)); }

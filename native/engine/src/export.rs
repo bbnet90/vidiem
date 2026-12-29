@@ -189,7 +189,7 @@ pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Op
         if o.codec == Codec::Hevc { unsafe { (*(*s.as_mut_ptr()).codecpar).codec_tag = u32::from_le_bytes(*b"hvc1"); } }
         video = Some((e, s.index()));
     }
-    let has_sound = o.sound_only || p.tracks.iter().filter(|t| !t.muted).flat_map(|t| &t.clips).any(|c| !c.muted && !c.off && p.source_of(c).is_some_and(|s| s.has_audio));
+    let has_sound = o.sound_only || p.heard().flat_map(|t| &t.clips).any(|c| !c.muted && !c.off && p.source_of(c).is_some_and(|s| s.has_audio));
     let mut audio = None;
     if has_sound {
         let id = match kind { "wav" => "pcm_s16le", "mp3" => "libmp3lame", _ => "aac" };

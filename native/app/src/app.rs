@@ -20,6 +20,8 @@ pub enum Say {
     Imported { sources: Vec<Source>, failed: Vec<String>, place: Option<(f64, Option<Id>)> },
     Subtitles(Vec<vidiem_core::captions::Cue>),
     Relink(Id, PathBuf),
+    Table(PathBuf),
+    Pinned(crate::pin::Way),
     Opened(PathBuf),
     Folder(PathBuf),
     Export(crate::export::Step),
@@ -71,6 +73,7 @@ pub struct App {
     pub blade: bool,
     pub store: Arc<crate::extras::Store>,
     pub fonts: Vec<String>,
+    pub tone: crate::tone::State,
 }
 
 impl App {
@@ -90,7 +93,7 @@ impl App {
         let mut a = Self {
             history: History::new((*p).clone()), player: Player::new(p.clone()), preview: Preview::new(&state.device, &state.queue, wake, store.clone()), saved: p.changed, p, open: false, sel: vec![],
             state, shown: None, thumbs: Thumbs::new(&ctx), waves: Waves::default(), post: Post { to, ctx }, from, settings, view: View::default(), tab: Tab::Media, side: Side::Picture, toasts: vec![], clipboard: vec![],
-            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![],
+            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], tone: Default::default(),
         };
         let (projects, media): (Vec<_>, Vec<_>) = open.into_iter().partition(|f| f.extension().is_some_and(|e| e == "json"));
         if let Some(f) = projects.first() { a.open_file(f); } else if !media.is_empty() { a.fresh(1920, 1080); a.import(media, Some((0.0, None))); }
@@ -317,6 +320,8 @@ impl App {
                     for f in failed { self.toast(f, true); }
                 }
                 Say::Subtitles(c) => self.add_cues(c),
+                Say::Pinned(w) => self.pinned(w),
+                Say::Table(path) => self.use_table(path),
                 Say::Relink(id, path) => self.relink(&id, &path),
                 Say::Opened(f) => self.open_file(&f),
                 Say::Folder(f) => { self.settings.export_folder = f.to_string_lossy().into(); let _ = self.settings.save(); }
@@ -454,8 +459,9 @@ impl App {
         if has(n, Key::M) { self.marker(); }
         if has(n, Key::T) { self.add_text(vidiem_core::ready::TITLES[0].make); }
         if has(n, Key::N) { let on = !self.view.snap; self.view.snap = on; }
+        if has(cs, Key::L) { self.settings.again = !self.settings.again; let _ = self.settings.save(); }
         if has(n, Key::F) { self.full = !self.full; }
-        if has(n, Key::Escape) { if self.full { self.full = false; } else if self.blade { self.blade = false; } else if self.help { self.help = false; } else { self.sel.clear(); } }
+        if has(n, Key::Escape) { if self.stage.pin.is_some() { self.stage.pin = None; } else if self.full { self.full = false; } else if self.blade { self.blade = false; } else if self.help { self.help = false; } else { self.sel.clear(); } }
         if has(n, Key::Questionmark) || has(s, Key::Questionmark) || has(n, Key::F1) { self.help = !self.help; }
         if has(n, Key::ArrowLeft) { self.step(-1.0); }
         if has(n, Key::ArrowRight) { self.step(1.0); }
@@ -537,7 +543,7 @@ impl eframe::App for App {
         if self.open {
             { let c = ctx.clone(); let at = self.time(); self.store.need(&self.p, at, move || c.request_repaint()); }
             self.keys(&ctx);
-            if self.player.playing() { let (at, d) = (self.time(), self.p.duration()); if (self.player.rate() > 0.0 && at >= d) || (self.player.rate() < 0.0 && at <= 0.0) { self.player.stop(); self.seek(at); } ctx.request_repaint(); }
+            if self.player.playing() { let (at, d) = (self.time(), self.p.duration()); if (self.player.rate() > 0.0 && at >= d) || (self.player.rate() < 0.0 && at <= 0.0) { if self.settings.again && self.player.rate() > 0.0 { let v = self.player.rate(); self.player.play(0.0, v); } else { self.player.stop(); self.seek(at); } } ctx.request_repaint(); }
             if self.full {
                 CentralPanel::default().frame(Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage(ui));
             } else {

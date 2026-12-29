@@ -14,3 +14,5 @@ pub mod sound;
 pub mod steady;
 pub mod stretch;
 pub mod text;
+pub mod track;
+pub mod voice;
