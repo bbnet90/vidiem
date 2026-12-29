@@ -633,3 +633,33 @@ Needed only once, from huggingface.co. After that it works without the internet,
 Where	Yer
 The first time takes a little longer.	İlk seferde biraz daha uzun sürer.
 Your own Whisper	Kendi Whisper'ın
+AI	Yapay zekâ
+You get a key at openrouter.ai/keys. It is kept on this computer in a file that only you can read. You pay OpenRouter for what you use.	Anahtarı openrouter.ai/keys adresinden alırsın. Bu bilgisayarda, yalnızca senin okuyabildiğin bir dosyada durur. Kullandığın kadarını OpenRouter'a ödersin.
+Check	Dene
+This model is not available now. Choose another one.	Bu model şu an kullanılamıyor. Başka birini seç.
+The answer could not be used, so nothing was changed. Try again or choose another model.	Gelen cevap kullanılamadı, hiçbir şey değişmedi. Yeniden dene ya da başka bir model seç.
+Waiting for the answer…	Cevap bekleniyor…
+The key works.	Anahtar çalışıyor.
+The key works. It can still spend ${0}.	Anahtar çalışıyor. Daha ${0} harcayabilir.
+{0} captions were changed. Ctrl+Z brings the old ones back.	{0} altyazı değişti. Ctrl+Z eskilerini geri getirir.
+The texts are ready.	Metinler hazır.
+{0} moments were marked on the timeline.	Zaman çizelgesinde {0} an işaretlendi.
+Understands best, costs more.	En iyi bu anlıyor, daha pahalı.
+Free, but the provider may keep what it is sent.	Ücretsiz, ama sağlayıcı gönderilenleri saklayabilir.
+Good and cheap.	İyi ve ucuz.
+Only the text of the captions is sent, never the video or its sound.	Yalnızca altyazıların metni gönderilir; video ve ses asla gönderilmez.
+These helpers read the captions, and this project has none yet.	Bu özellikler altyazıları okur, bu projede henüz altyazı yok.
+Translate the captions	Altyazıları çevir
+Into	Hedef dil
+Keep the original above	Aslı üstte kalsın
+Translate	Çevir
+Correct the captions	Altyazıları düzelt
+Spelling, punctuation and misheard words.	Yazım, noktalama ve yanlış duyulan kelimeler.
+Correct	Düzelt
+Best moments	En iyi anlar
+Marks parts on the timeline that work as short videos.	Kısa video olabilecek yerleri zaman çizelgesinde işaretler.
+Find them	Bul
+Texts for publishing	Paylaşım metinleri
+Titles, a description and tags.	Başlıklar, açıklama ve etiketler.
+Write them	Yaz
+Copied	Kopyalandı

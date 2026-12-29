@@ -12,7 +12,7 @@ use vidiem_core::{edit::*, history::History, looks::*, model::*};
 use vidiem_engine::{compositor::Target, media, player::Player, preview::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { Media, Audio, Text, Captions, Transitions, Looks, Effects, Shapes }
+pub enum Tab { Media, Audio, Text, Captions, Ai, Transitions, Looks, Effects, Shapes }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side { Picture, Colour, Areas, Effects, Motion, Sound, Speed, Text, Shape }
 
@@ -26,6 +26,7 @@ pub enum Say {
     Folder(PathBuf),
     Export(crate::export::Step),
     Captions(crate::captions::Step),
+    Ai(crate::ai::Step),
     Frozen { clip: Id, at: f64, picture: Result<Source, String> },
     Volume(Id, f64),
     Clips(Id, Vec<(f64, f64)>),
@@ -62,6 +63,7 @@ pub struct App {
     pub stage: crate::stage::State,
     pub export: crate::export::State,
     pub captions: crate::captions::State,
+    pub ai: crate::ai::State,
     pub record: Option<crate::record::Recorder>,
     pub help: bool,
     pub full: bool,
@@ -94,7 +96,7 @@ impl App {
         let mut a = Self {
             history: History::new((*p).clone()), player: Player::new(p.clone()), preview: Preview::new(&state.device, &state.queue, wake, store.clone()), saved: p.changed, p, open: false, sel: vec![],
             state, shown: None, thumbs: Thumbs::new(&ctx), waves: Waves::default(), post: Post { to, ctx }, from, settings, view: View::default(), tab: Tab::Media, side: Side::Picture, toasts: vec![], clipboard: vec![],
-            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], mine: files::mine(), tone: Default::default(),
+            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), ai: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], mine: files::mine(), tone: Default::default(),
         };
         let (projects, media): (Vec<_>, Vec<_>) = open.into_iter().partition(|f| f.extension().is_some_and(|e| e == "json"));
         if let Some(f) = projects.first() { a.open_file(f); } else if !media.is_empty() { a.fresh(1920, 1080); a.import(media, Some((0.0, None))); }
@@ -103,6 +105,7 @@ impl App {
 
     // Projects
     pub fn show_project(&mut self, p: Project) {
+        self.stop_ai();
         self.save_now();
         self.player.stop();
         self.history = History::new(p);
@@ -331,6 +334,7 @@ impl App {
                 Say::Folder(f) => { self.settings.export_folder = f.to_string_lossy().into(); let _ = self.settings.save(); }
                 Say::Export(s) => self.export_step(s),
                 Say::Captions(s) => self.captions_step(s),
+                Say::Ai(s) => self.ai_step(s),
                 Say::Frozen { clip, at, picture } => match picture { Ok(s) => { if let Some(id) = self.edit(None, |p| p.freeze(&clip, at, s, 2.0)) { self.sel = vec![id]; } } Err(e) => self.toast(e, true) },
                 Say::Volume(id, v) => { self.edit(None, |p| p.update(&[id], |c| { c.keys.remove(&KeyProperty::Volume); c.volume = round(v); })); }
                 Say::Clips(id, list) => self.cut_silence(&id, &list),
@@ -520,6 +524,8 @@ impl App {
             head(ui, t("Preview"));
             let mut s = self.settings.sharp;
             if choice(ui, "sharp", t("Sharpness"), &mut s, &[(0, t("Full")), (1, t("Half")), (2, t("Quarter"))]) { self.settings.sharp = s; let _ = self.settings.save(); }
+            head(ui, t("OpenRouter key"));
+            self.key_box(ui);
         });
     }
 }

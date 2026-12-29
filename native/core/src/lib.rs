@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod captions;
 pub mod edit;
 pub mod history;

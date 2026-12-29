@@ -15,7 +15,7 @@ const SPEECH: [(&str, &str); 15] = [("", "Detect by itself"), ("tr", "Türkçe")
 
 pub enum Step { Part(usize, usize), Heard(f64), Loaded(f64), Ready, Done(Id, Vec<Cue>, Option<f64>), Failed(String) }
 #[derive(Default)]
-pub struct State { busy: Option<(Arc<AtomicBool>, String)>, kit: Option<bool>, own: Option<vidiem_engine::hear::Own>, key: String, find: String, put: String }
+pub struct State { busy: Option<(Arc<AtomicBool>, String)>, kit: Option<bool>, own: Option<vidiem_engine::hear::Own>, find: String, put: String }
 
 fn ask(key: &str, body: &serde_json::Value) -> Result<ReadAnswerOk, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(180))).build().into();
@@ -196,13 +196,11 @@ impl App {
                 }
             } else if s.key.is_empty() {
                 dim(ui, t("The sound is sent to OpenRouter with your own key. Videos and pictures are not sent."));
-                ui.add(TextEdit::singleline(&mut self.captions.key).password(true).hint_text(t("OpenRouter key")).desired_width(f32::INFINITY));
-                dim(ui, t("It is kept on this computer in a file that only you can read. You pay OpenRouter for what you use."));
-                if ui.add_enabled(self.captions.key.trim().len() > 10, Button::new(t("Save the key"))).clicked() { self.settings.key = std::mem::take(&mut self.captions.key).trim().into(); if let Err(e) = self.settings.save() { self.toast(e.to_string(), true); } }
+                self.key_box(ui);
             } else {
                 if main_button(ui, i::CAPTIONS, t("Make captions"), true).clicked() && self.p.duration() > 0.0 { self.start_captions(); }
                 dim(ui, t("The sound is sent to OpenRouter with your own key. Videos and pictures are not sent."));
-                if ui.small_button(t("Forget the key")).clicked() { self.settings.key.clear(); let _ = self.settings.save(); }
+                self.key_box(ui);
             }
         }
         ui.separator();

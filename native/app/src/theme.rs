@@ -95,7 +95,7 @@ pub fn icon_text(icon: &str, name: &str) -> text::LayoutJob {
     job.append(name, 7.0, TextFormat { font_id: FontId::proportional(13.0), color: TEXT, valign: Align::Center, ..Default::default() });
     job
 }
-pub fn head(ui: &mut Ui, name: &str) { ui.add_space(6.0); ui.label(RichText::new(name.to_uppercase()).size(11.0).color(DIM)); }
+pub fn head(ui: &mut Ui, name: &str) { ui.add_space(6.0); ui.label(RichText::new(if crate::tr::turkish() { name.replace('i', "İ").to_uppercase() } else { name.to_uppercase() }).size(11.0).color(DIM)); }
 pub fn dim(ui: &mut Ui, text: &str) { ui.add(Label::new(RichText::new(text).size(12.0).color(DIM)).wrap()); }
 pub fn switch(ui: &mut Ui, name: &str, on: &mut bool) -> Response {
     let (r, mut a) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());

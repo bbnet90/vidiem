@@ -7,7 +7,7 @@ use egui::{Align, Key};
 use vidiem_core::model::{Area, Id, Shadow, Shape, TextStyle};
 use vidiem_core::{looks::*, model::*, ready::TITLES};
 
-const TABS: [(Tab, &str, &str); 8] = [(Tab::Media, i::FILM, "Media"), (Tab::Audio, i::MUSIC, "Audio"), (Tab::Text, i::TYPE, "Text"), (Tab::Captions, i::CAPTIONS, "Captions"), (Tab::Transitions, i::BLEND, "Transitions"), (Tab::Looks, i::PALETTE, "Filters"), (Tab::Effects, i::SPARKLES, "Effects"), (Tab::Shapes, i::SHAPES, "Shapes")];
+const TABS: [(Tab, &str, &str); 9] = [(Tab::Media, i::FILM, "Media"), (Tab::Audio, i::MUSIC, "Audio"), (Tab::Text, i::TYPE, "Text"), (Tab::Captions, i::CAPTIONS, "Captions"), (Tab::Ai, i::WAND_SPARKLES, "AI"), (Tab::Transitions, i::BLEND, "Transitions"), (Tab::Looks, i::PALETTE, "Filters"), (Tab::Effects, i::SPARKLES, "Effects"), (Tab::Shapes, i::SHAPES, "Shapes")];
 const CELL: f32 = 104.0;
 
 /// Cards that fill the width evenly
@@ -56,6 +56,7 @@ impl App {
                 Tab::Media | Tab::Audio => self.media(ui, self.tab == Tab::Audio),
                 Tab::Text => self.texts(ui),
                 Tab::Captions => { ScrollArea::vertical().auto_shrink(false).show(ui, |ui| { ui.set_width(ui.available_width() - 8.0); self.caption_panel(ui); }); }
+                Tab::Ai => { self.ai_waiting(ui); ScrollArea::vertical().id_salt("ai").auto_shrink(false).show(ui, |ui| { ui.set_width(ui.available_width() - 8.0); self.ai_panel(ui); }); }
                 Tab::Transitions => self.transitions(ui),
                 Tab::Looks => self.looks(ui),
                 Tab::Effects => self.effects(ui),
