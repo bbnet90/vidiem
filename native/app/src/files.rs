@@ -20,6 +20,11 @@ impl Settings {
     pub fn load() -> Self { std::fs::read_to_string(folder().join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
     pub fn save(&self) -> Result<()> { write(&folder().join("settings.json"), serde_json::to_string_pretty(self)?.as_bytes()) }
 }
+/// A look or text style that the user keeps for other projects
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Mine { pub name: String, pub clip: Clip }
+pub fn mine() -> Vec<Mine> { std::fs::read_to_string(folder().join("looks.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+pub fn keep_mine(l: &[Mine]) -> Result<()> { write(&folder().join("looks.json"), serde_json::to_string(l)?.as_bytes()) }
 /// Only the user can read what is written
 pub fn write(path: &Path, data: &[u8]) -> Result<()> {
     use std::io::Write;

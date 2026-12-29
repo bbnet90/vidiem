@@ -38,7 +38,7 @@ impl Voice {
     pub fn of(id: &str) -> Self { VOICES.iter().find(|v| v.0 == id).map_or(Voice::None, |v| v.1) }
 }
 /// Name in the project file, voice, name in the window
-pub const VOICES: [(&str, Voice, &str); 9] = [("clear", Voice::Clear, "Clear speech"), ("deep", Voice::Deep, "Deep"), ("high", Voice::High, "High"), ("robot", Voice::Robot, "Robot"), ("radio", Voice::Radio, "Radio"), ("phone", Voice::Phone, "Phone"), ("echo", Voice::Echo, "Echo"), ("hall", Voice::Hall, "Hall"), ("megaphone", Voice::Megaphone, "Megaphone")];
+pub const VOICES: [(&str, Voice, &str); 9] = [("clear", Voice::Clear, "Clear speech"), ("deep", Voice::Deep, "Deep voice"), ("high", Voice::High, "High voice"), ("robot", Voice::Robot, "Robot"), ("radio", Voice::Radio, "Radio"), ("phone", Voice::Phone, "Phone"), ("echo", Voice::Echo, "Echo"), ("hall", Voice::Hall, "Hall"), ("megaphone", Voice::Megaphone, "Megaphone")];
 pub struct Effects {
     tone: Tone,
     voice: Voice,

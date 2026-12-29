@@ -541,3 +541,64 @@ Own size	Özel boyut
 The files for finding people are not installed.	İnsan bulma dosyaları kurulu değil.
 The picture now follows the people.	Görüntü artık insanları takip ediyor.
 These clips already fill the picture.	Bu klipler ekranı zaten dolduruyor.
+All	Tümü
+As added	Eklenme sırası
+Blue	Mavi
+Click to add a point, drag it, double-click to remove it.	Nokta eklemek için tıkla, sürükleyerek taşı, silmek için çift tıkla.
+Colour table (LUT)	Renk tablosu (LUT)
+Curves	Eğriler
+Draw a box around the thing to follow (Esc: stop)	Takip edilecek şeyin etrafına bir kutu çiz (Esc: vazgeç)
+Follow something in the video	Videodaki bir şeyi takip et
+Follow what is inside	İçindekini takip et
+Following it…	Takip ediliyor…
+Green	Yeşil
+It could not be followed. Draw the box around something with clear edges.	Takip edilemedi. Kutuyu kenarları belirgin bir şeyin etrafına çiz.
+It now moves along.	Artık onunla birlikte hareket ediyor.
+Length	Süre
+Lines over the picture	Kılavuz çizgileri
+Nothing was found.	Hiçbir şey bulunamadı.
+Open a .cube file	.cube dosyası aç
+Play again and again (Ctrl+Shift+L)	Döngüde oynat (Ctrl+Shift+L)
+Put the line on the clip first.	Önce oynatma çizgisini klibin üzerine getir.
+Red	Kırmızı
+Reset curves and single colours	Eğrileri ve tek renkleri sıfırla
+Search	Ara
+Single colours	Tek tek renkler
+Stop following	Takibi bırak
+The area then moves with the face or thing it covers	Bölge, kapladığı yüzle ya da nesneyle birlikte hareket eder
+The box is too small or outside of the picture.	Kutu çok küçük ya da görüntünün dışında.
+The clip then moves with a thing in the video below it	Klip, altındaki videoda seçtiğin şeyle birlikte hareket eder
+The file is missing, so it changes nothing.	Dosya bulunamadığı için bir etkisi yok.
+This table cannot be read	Bu tablo okunamıyor
+Tone	Ses tonu
+Orange	Turuncu
+Yellow	Sarı
+Turquoise	Turkuaz
+Purple	Mor
+Pink	Pembe
+Hue	Renk tonu
+Lightness	Açıklık
+Thirds	Üçte bir çizgileri
+Safe edge	Güvenli kenar
+Covered by phone apps	Telefon uygulamalarının kapattığı yerler
+Low sounds	Bas
+Middle sounds	Orta
+High sounds	Tiz
+Clear speech	Net konuşma
+Deep voice	Kalın ses
+High voice	İnce ses
+Robot	Robot
+Radio	Radyo
+Phone	Telefon
+Echo	Yankı
+Hall	Salon
+Megaphone	Megafon
+Hear only this track	Yalnızca bu kanalı dinle
+My own	Benimkiler
+Keep this one	Bunu sakla
+Keeps the look of the chosen clip for later and for other projects	Seçili klibin görünümünü sonrası ve başka projeler için saklar
+Choose a clip first	Önce bir klip seç
+Look {0}	Görünüm {0}
+Right-click to rename or delete	Adını değiştirmek ya da silmek için sağ tıkla
+Ready texts	Hazır yazılar
+Done	Tamam

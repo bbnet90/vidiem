@@ -73,6 +73,7 @@ pub struct App {
     pub blade: bool,
     pub store: Arc<crate::extras::Store>,
     pub fonts: Vec<String>,
+    pub mine: Vec<files::Mine>,
     pub tone: crate::tone::State,
 }
 
@@ -93,7 +94,7 @@ impl App {
         let mut a = Self {
             history: History::new((*p).clone()), player: Player::new(p.clone()), preview: Preview::new(&state.device, &state.queue, wake, store.clone()), saved: p.changed, p, open: false, sel: vec![],
             state, shown: None, thumbs: Thumbs::new(&ctx), waves: Waves::default(), post: Post { to, ctx }, from, settings, view: View::default(), tab: Tab::Media, side: Side::Picture, toasts: vec![], clipboard: vec![],
-            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], tone: Default::default(),
+            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], mine: files::mine(), tone: Default::default(),
         };
         let (projects, media): (Vec<_>, Vec<_>) = open.into_iter().partition(|f| f.extension().is_some_and(|e| e == "json"));
         if let Some(f) = projects.first() { a.open_file(f); } else if !media.is_empty() { a.fresh(1920, 1080); a.import(media, Some((0.0, None))); }
@@ -198,11 +199,13 @@ impl App {
     pub fn copy(&mut self) { let ids = self.ids(); let v: Vec<Clip> = self.p.clips().filter(|c| ids.contains(&c.id)).cloned().collect(); if !v.is_empty() { self.clipboard = v; } }
     pub fn paste(&mut self) { let at = self.time(); let list: Vec<Clip> = self.clipboard.iter().filter(|c| c.source.as_ref().is_none_or(|s| self.p.source(s).is_some())).cloned().collect(); if list.is_empty() { return; } let new = self.edit(None, |p| p.paste(&list, at)); if !new.is_empty() { self.sel = new; } }
     /// Colours, effects, animation, size and place of the copied clip on the chosen ones
-    pub fn paste_look(&mut self) {
-        let Some(a) = self.clipboard.first().cloned() else { return };
+    pub fn paste_look(&mut self) { if let Some(a) = self.clipboard.first().cloned() { self.wear(&a, true); } }
+    /// `place`: also size, place and movement
+    pub fn wear(&mut self, a: &Clip, place: bool) {
         let ids = self.sel.clone();
         self.edit(None, |p| p.update(&ids, |c| {
-            if c.seen() && a.seen() { (c.colour, c.filter, c.effects, c.opacity, c.blend, c.anim_in, c.anim_out, c.transform, c.areas) = (a.colour, a.filter.clone(), a.effects.clone(), a.opacity, a.blend, a.anim_in, a.anim_out, a.transform, a.areas.clone()); }
+            if c.seen() && a.seen() { (c.tone, c.colour, c.filter, c.effects, c.blend, c.areas) = (a.tone.clone(), a.colour, a.filter.clone(), a.effects.clone(), a.blend, a.areas.clone()); }
+            if place && c.seen() && a.seen() { (c.opacity, c.anim_in, c.anim_out, c.transform) = (a.opacity, a.anim_in, a.anim_out, a.transform); }
             if let (Some(x), Some(y)) = (&mut c.text, &a.text) { *x = TextStyle { content: std::mem::take(&mut x.content), ..y.clone() }; }
         }));
     }

@@ -160,7 +160,10 @@ impl App {
         }
         if let Some((id, from)) = self.stage.pin.clone() {
             if a.hovered() { ui.ctx().set_cursor_icon(CursorIcon::Crosshair); }
-            paint.text(r.center_top() + vec2(0.0, 16.0), Align2::CENTER_CENTER, t("Draw a box around the thing to follow (Esc: stop)"), FontId::proportional(14.0), AMBER);
+            let g = paint.layout_no_wrap(t("Draw a box around the thing to follow (Esc: stop)").into(), FontId::proportional(14.0), AMBER);
+            let q = Rect::from_center_size(r.center_top() + vec2(0.0, 22.0), g.size() + vec2(20.0, 10.0));
+            paint.rect_filled(q, 6.0, PANEL);
+            paint.galley(q.min + vec2(10.0, 5.0), g, AMBER);
             if ui.input(|i| i.pointer.primary_pressed()) && a.is_pointer_button_down_on() { self.stage.pin = Some((id, Some(pointer))); return; }
             let Some(from) = from else { return };
             let q = Rect::from_two_pos(from, pointer).intersect(r);

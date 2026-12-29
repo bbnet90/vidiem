@@ -151,9 +151,21 @@ pub fn gain_at(c: &Clip, time: f64) -> f32 {
     if c.fade_out > 0.0 && left < c.fade_out { g *= ((left / c.fade_out).max(0.0) * quarter).sin(); }
     g as f32
 }
+/// In a transition one clip gets quieter while the other one gets louder
+fn cross(c: &Clip, before: f64, after: f64, t: f64) -> f32 {
+    let up = |x: f64, half: f64| if half <= 0.0 { 1.0 } else { ((x / (half * 2.0)).clamp(0.0, 1.0) * std::f64::consts::FRAC_PI_2).sin() };
+    (up(t - (c.start - before), before) * up(c.end() + after - t, after)) as f32
+}
 fn voiced(c: &Clip) -> bool { c.equal != [0.0; 3] || c.voice.as_ref().is_some_and(|v| v.amount > 0.0 && Voice::of(&v.id) != Voice::None) }
-fn heard<'a>(p: &'a Project, from: f64, to: f64) -> impl Iterator<Item = (&'a Clip, &'a Source)> {
-    p.heard().flat_map(|t| &t.clips).filter(move |c| !c.off && !c.muted && c.start < to && c.end() > from).filter_map(|c| p.source_of(c).filter(|s| s.has_audio).map(|s| (c, s)))
+/// A clip, its file, and the seconds that a transition lets it sound before its start and after its end
+type Part<'a> = (&'a Clip, &'a Source, f64, f64);
+fn heard<'a>(p: &'a Project, from: f64, to: f64) -> impl Iterator<Item = Part<'a>> {
+    let straight = |c: &Clip| c.curve.is_empty() && !c.reverse;
+    p.heard().flat_map(move |t| t.clips.iter().enumerate().map(move |(n, c)| {
+        if !straight(c) { return (c, 0.0, 0.0); }
+        let with = |a: Option<&Clip>, b: Option<&Clip>| a.zip(b).and_then(|(a, b)| crate::scene::half(a, b)).unwrap_or(0.0);
+        (c, with(n.checked_sub(1).and_then(|n| t.clips.get(n)), Some(c)), with(Some(c), t.clips.get(n + 1)))
+    })).filter(move |(c, a, b)| !c.off && !c.muted && c.start - a < to && c.end() + b > from).filter_map(|(c, a, b)| p.source_of(c).filter(|s| s.has_audio).map(|s| (c, s, a, b)))
 }
 
 #[derive(Default)]
@@ -189,9 +201,9 @@ impl Mixer {
         for v in out.iter_mut().flatten() { let a = v.abs(); if a > 0.9 { *v = v.signum() * (0.9 + 0.1 * ((a - 0.9) / 0.1).tanh()); } }
         out
     }
-    fn layer(&mut self, parts: &[(&Clip, &Source)], first: i64, n: usize) -> Pair {
+    fn layer(&mut self, parts: &[Part], first: i64, n: usize) -> Pair {
         let mut out = silence(n);
-        for (c, s) in parts { self.add(c, s, first, &mut out); }
+        for x in parts { self.add(x, first, &mut out); }
         out
     }
     fn profile(&mut self, s: &Source) -> Option<Arc<Vec<f32>>> {
@@ -212,11 +224,11 @@ impl Mixer {
             Some((p, k)) => { let raw = f.read(from - REACH as i64, n + 2 * REACH); raw.map(|x| clean_block(&x, from, n, &p, k as f64)) }
         }
     }
-    fn add(&mut self, c: &Clip, s: &Source, first: i64, out: &mut Pair) {
+    fn add(&mut self, &(c, s, before, after): &Part, first: i64, out: &mut Pair) {
         let n = out[0].len();
-        let start = (c.start * R).ceil() as i64;
+        let start = ((c.start - before) * R).ceil() as i64;
         let a = (start - first).clamp(0, n as i64) as usize;
-        let b = (((c.end() * R).floor() as i64) - first).clamp(0, n as i64) as usize;
+        let b = ((((c.end() + after) * R).floor() as i64) - first).clamp(0, n as i64) as usize;
         if b <= a { return; }
         let many = b - a;
         let got = if voiced(c) && !self.bare { self.voice(c, s, first + a as i64, many) } else { self.raw(c, s, first + a as i64, many) };
@@ -225,7 +237,8 @@ impl Mixer {
         while i < many {
             let k = STEP.min(many - i);
             let t = (first + (a + i) as i64) as f64 / R;
-            let (g, h) = (gain_at(c, t), gain_at(c, t + STEP as f64 / R));
+            let gain = |t: f64| gain_at(c, t.clamp(c.start, c.end())) * cross(c, before, after, t);
+            let (g, h) = (gain(t), gain(t + STEP as f64 / R));
             for side in 0..2 { for j in 0..k { out[side][a + i + j] += got[side].get(i + j).copied().unwrap_or(0.0) * (g + (h - g) * j as f32 / STEP as f32); } }
             i += k;
         }
@@ -329,7 +342,7 @@ impl Mixer {
         let mut m = Loudness::new(R);
         let end = (plain.duration.min(1800.0) * R) as i64;
         let mut at = 0;
-        while at < end { let [l, r] = self.layer(&[(&plain, s)], at, (end - at).min(RATE as i64 * 2) as usize); m.add(&l, &r); at += RATE as i64 * 2; }
+        while at < end { let [l, r] = self.layer(&[(&plain, s, 0.0, 0.0)], at, (end - at).min(RATE as i64 * 2) as usize); m.add(&l, &r); at += RATE as i64 * 2; }
         even_gain(m.value(), m.peak(), -16.0).min(2.0)
     }
     /// One mono stretch of a clip for captions, at 16 kHz
@@ -402,4 +415,12 @@ mod tests {
         }
     }
     #[test] fn wave_is_whole() { let Some((p, _)) = tone() else { return }; let v = peaks(&p.sources[0].path, |_| true).unwrap(); assert!((v.len() as i64 - 800).abs() < 5, "{}", v.len()); assert!(v[400] > 20); }
+    #[test] fn a_transition_mixes_both_sounds() {
+        let mut a = Clip::new(ClipKind::Video, None);
+        a.duration = 4.0;
+        assert_eq!(cross(&a, 0.0, 0.0, 0.0), 1.0);
+        // The loudness of both together stays even
+        for n in 0..=10 { let t = 3.5 + n as f64 * 0.1; let mut b = a.clone(); b.start = 4.0; let (x, y) = (cross(&a, 0.0, 0.5, t), cross(&b, 0.5, 0.0, t)); assert!((x * x + y * y - 1.0).abs() < 1e-3, "{t}: {x} {y}"); }
+        assert!(cross(&a, 0.0, 0.5, 4.5) < 1e-3);
+    }
 }

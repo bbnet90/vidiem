@@ -127,6 +127,8 @@ impl App {
         ui.add_space(4.0);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width() - 8.0);
+            self.own(ui, true);
+            head(ui, t("Ready texts"));
             grid(ui, TITLES, 84.0, |ui, r, a, k| {
                 plate(ui, r, &a, false);
                 let q = Rect::from_min_max(r.min + vec2(1.0, 1.0), pos2(r.right() - 1.0, r.bottom() - 22.0));
@@ -168,6 +170,38 @@ impl App {
             }, |x| x.1.into());
         });
     }
+    /// Looks (or text styles) of the user's own
+    fn own(&mut self, ui: &mut Ui, text: bool) {
+        head(ui, t("My own"));
+        let fits = |c: &Clip| (c.kind == ClipKind::Text) == text && c.seen();
+        let from = self.chosen().filter(|c| fits(c)).cloned();
+        let mut gone = None;
+        let mut use_it = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+            if ui.add_enabled(from.is_some(), Button::new(icon_text(i::PLUS, t("Keep this one")))).on_hover_text(t("Keeps the look of the chosen clip for later and for other projects")).on_disabled_hover_text(t("Choose a clip first")).clicked() && let Some(c) = from {
+                let n = (1..).find(|n| !self.mine.iter().any(|m| m.name == tf("Look {0}", n))).unwrap_or(1);
+                self.mine.push(crate::files::Mine { name: tf("Look {0}", n), clip: Clip { source: None, keys: Default::default(), words: vec![], ..c } });
+                self.save_mine();
+            }
+            for (n, m) in self.mine.iter_mut().enumerate().filter(|(_, m)| (m.clip.kind == ClipKind::Text) == text) {
+                let a = ui.button(&m.name).on_hover_text(t("Right-click to rename or delete"));
+                if a.clicked() { use_it = Some(m.clip.clone()); }
+                a.context_menu(|ui| {
+                    ui.add(TextEdit::singleline(&mut m.name).char_limit(40).desired_width(150.0));
+                    if ui.button(t("Done")).clicked() { gone = Some(None); ui.close(); }
+                    if ui.button(t("Delete")).clicked() { gone = Some(Some(n)); ui.close(); }
+                });
+            }
+        });
+        if let Some(c) = use_it {
+            if self.chosen().is_some_and(fits) { self.wear(&c, false); }
+            else if text { self.add(Clip { id: new_id(), group: None, ..c }); }
+            else { let mut a = Clip::new(ClipKind::Adjust, None); (a.tone, a.colour, a.filter, a.effects) = (c.tone, c.colour, c.filter, c.effects); self.add(a); }
+        }
+        if let Some(n) = gone { if let Some(n) = n { self.mine.remove(n); } self.save_mine(); }
+    }
+    fn save_mine(&mut self) { if let Err(e) = crate::files::keep_mine(&self.mine) { self.toast(format!("{}: {e:#}", t("Cannot save")), true); } }
     /// Filters and effects are shown on a picture of the project itself
     fn sample_pictures(&mut self, ui: &Ui, key: &str, make: impl FnOnce(&mut Clip)) -> Option<TextureHandle> {
         let s = self.p.sources.iter().find(|s| s.kind != SourceKind::Audio).cloned();
@@ -231,6 +265,7 @@ impl App {
         }
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width() - 8.0);
+            self.own(ui, false);
             let mut groups: Vec<&str> = vec![];
             for l in LOOKS { if !groups.contains(&l.group) { groups.push(l.group); } }
             for g in groups {
