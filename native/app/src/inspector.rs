@@ -54,8 +54,26 @@ impl App {
     fn nothing(&mut self, ui: &mut Ui) {
         Frame::NONE.inner_margin(16.0).show(ui, |ui| {
             ui.label(RichText::new(&self.p.name).strong());
-            dim(ui, &format!("{} × {}, {} fps", self.p.width, self.p.height, self.p.fps));
-            dim(ui, &format!("{}: {}", t("Duration"), clock(self.p.duration())));
+            dim(ui, &format!("{} × {}, {} fps, {}", self.p.width, self.p.height, self.p.fps, clock(self.p.duration())));
+            let now = (self.p.width, self.p.height);
+            let shape = |w: u32, h: u32| { let s = now.0.min(now.1) as f64; let k = s / w.min(h) as f64; let even = |v: u32| ((v as f64 * k / 2.0).round() as u32 * 2).max(16); (even(w), even(h)) };
+            let mut to = now;
+            let mut list: Vec<((u32, u32), &str)> = [(16, 9, "16:9"), (9, 16, "9:16"), (1, 1, "1:1"), (4, 5, "4:5"), (4, 3, "4:3"), (3, 4, "3:4"), (21, 9, "21:9")].map(|(w, h, n)| (shape(w, h), n)).to_vec();
+            if !list.iter().any(|l| l.0 == now) { list.insert(0, (now, t("Own size"))); }
+            if choice(ui, "shape", t("Format"), &mut to, &list) { self.edit(None, |p| { (p.width, p.height) = to; p.changed = now_ms(); }); }
+            let mut fps = self.p.fps;
+            let mut list = vec![(24.0, "24"), (25.0, "25"), (30.0, "30"), (50.0, "50"), (60.0, "60")];
+            let own = format!("{fps}");
+            if !list.iter().any(|l| l.0 == fps) { list.insert(0, (fps, own.as_str())); }
+            if choice(ui, "fps", t("Pictures per second"), &mut fps, &list) { self.edit(None, |p| { p.fps = fps; p.changed = now_ms(); }); }
+            let mut back = self.p.background.clone();
+            let r = colour_row(ui, t("Background"), &mut back);
+            if r.changed { self.edit(Some("background"), |p| { p.background = back; p.changed = now_ms(); }); }
+            if r.released { self.stop_run(); }
+            if self.p.clips().any(|c| matches!(c.kind, ClipKind::Video | ClipKind::Image)) {
+                if ui.button(icon_text(i::SCAN_FACE, t("Follow people"))).clicked() { let ids = self.p.tracks.iter().filter(|t| t.kind == TrackKind::Main).flat_map(|t| &t.clips).map(|c| c.id.clone()).collect(); self.follow(ids); }
+                dim(ui, t("Fills the picture and moves every clip of the main track so that people stay in sight. Useful after changing the format."));
+            }
             ui.add_space(8.0);
             dim(ui, t("Choose a clip on the timeline or on the picture to change it."));
         });
@@ -103,6 +121,7 @@ impl App {
         if media {
             let mut f = c.fit;
             if choice(ui, "fit", t("Fill"), &mut f, &[(Fit::Contain, t("Whole picture")), (Fit::Cover, t("Fill the screen"))]) { self.once(|c| c.fit = f); }
+            if ui.button(icon_text(i::SCAN_FACE, t("Follow people"))).on_hover_text(t("Fills the picture and moves it so that people stay in sight")).clicked() { let ids = self.sel.clone(); self.follow(ids); }
             let mut b = c.blur_back;
             if switch(ui, t("Blurred background"), &mut b).changed() { self.once(|c| c.blur_back = b); }
         }
@@ -117,6 +136,14 @@ impl App {
             let mut v = v as f64;
             let r = slide(ui, t(name), &mut v, 0.0..=0.9, 0.0, 100.0, " %");
             self.all(r, name, |c| { let mut k = c.crop.unwrap_or_default(); let v = v as f32; match n { 0 => k.left = v.min(0.95 - k.right), 1 => k.top = v.min(0.95 - k.bottom), 2 => k.right = v.min(0.95 - k.left), _ => k.bottom = v.min(0.95 - k.top) } c.crop = (k != Crop::default()).then_some(k); });
+        }
+        head(ui, t("Background"));
+        let mut b = c.cutout;
+        if switch(ui, t("Cut out people"), &mut b).changed() { self.once(|c| c.cutout = b); }
+        if c.cutout && let Some(s) = self.p.source_of(c) {
+            if vidiem_engine::people::kit().is_none() { dim(ui, t("The files for finding people are not installed.")); }
+            else if let Some(e) = self.store.people.failed(&s.id) { dim(ui, &e); }
+            else { let (n, all) = self.store.people.progress(c); if n < all { ui.add(ProgressBar::new(n as f32 / all as f32).fill(AMBER).desired_height(6.0)); dim(ui, t("Cutting out. Finished parts can already be seen.")); } }
         }
         head(ui, t("Green screen"));
         ui.horizontal(|ui| {

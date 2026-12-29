@@ -30,6 +30,7 @@ pub enum Say {
     Beats(Id, Result<Vec<f64>, ()>),
     Over(Option<Pos2>),
     Fell(Vec<PathBuf>, Pos2),
+    Follow(Vec<(Id, bool, Vec<(f64, f64, bool)>)>),
     Done(String),
     Bad(String),
 }
@@ -76,7 +77,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Vec<PathBuf>) -> Self {
         start(&cc.egui_ctx);
         #[cfg(feature = "driver")] crate::driver::start(&cc.egui_ctx);
-        std::thread::spawn(vidiem_engine::text::warm);
+        std::thread::spawn(|| { vidiem_engine::text::warm(); crate::people::tidy(); });
         let settings = Settings::load();
         set_turkish(settings.turkish);
         let state = cc.wgpu_render_state.clone().expect("a graphics card or its software driver");
@@ -322,6 +323,7 @@ impl App {
                 Say::Beats(id, b) => match b { Ok(list) => { let n = list.len(); self.edit(None, |p| { let Some(c) = p.clip(&id) else { return }; let (a, b) = (c.start, c.end()); p.markers.retain(|m| m.at < a || m.at > b); p.markers.extend(list.iter().map(|at| Marker { at: round(*at), name: String::new() })); p.markers.sort_by(|a, b| a.at.total_cmp(&b.at)); p.changed = now_ms(); }); self.toast(tf("{0} beats marked. Clips snap to them.", n), false); } Err(()) => self.toast(t("No clear beat was found."), true) },
                 Say::Over(p) => { self.view.line = None; self.view.fall = p.map(|p| (None, p)); }
                 Say::Fell(f, p) => self.view.fall = (!f.is_empty()).then_some((Some(f), p)),
+                Say::Follow(l) => self.follow_done(l),
                 Say::Done(s) => self.toast(s, false),
                 Say::Bad(s) => self.toast(s, true),
             }
@@ -345,6 +347,57 @@ impl App {
             if let Some(x) = inside(p) { p.delete(&[x]); }
         });
         self.toast(tf("{0} seconds of silence were cut out. Ctrl+Z brings them back.", format!("{seconds:.1}")), false);
+    }
+    /// Fills the picture with every given clip and keeps the people in it in sight
+    pub fn follow(&mut self, ids: Vec<Id>) {
+        let (pw, ph) = (self.p.width as f64, self.p.height as f64);
+        let mut list = vec![];
+        for c in ids.iter().filter_map(|id| self.p.clip(id)).filter(|c| matches!(c.kind, ClipKind::Video | ClipKind::Image)) {
+            let Some(s) = self.p.source_of(c) else { continue };
+            let k = c.crop.unwrap_or_default();
+            let (w, h) = (s.width as f64 * (1.0 - k.left - k.right) as f64, s.height as f64 * (1.0 - k.top - k.bottom) as f64);
+            if w < 1.0 || h < 1.0 { continue; }
+            let wide = w / h > pw / ph;
+            // How often the picture is larger than the project on its long way
+            let over = if wide { w / h / (pw / ph) } else { pw / ph / (w / h) };
+            if over < 1.01 { continue; }
+            list.push((c.clone(), s.clone(), wide, over));
+        }
+        if list.is_empty() { self.toast(t("These clips already fill the picture."), false); return; }
+        self.toast(t("Looking for people…"), false);
+        self.post.run(move |post| {
+            let mut done = vec![];
+            for (c, s, wide, over) in list {
+                match crate::people::follow(&c, &s, wide, (1.0 / over) as f32, |_| true) {
+                    // From the middle of the source to the place in the picture
+                    Ok(p) => done.push((c.id.clone(), wide, p.into_iter().map(|(at, m, jump)| (at, (0.5 - m as f64) * over, jump)).collect())),
+                    Err(e) => post.say(Say::Bad(format!("{}: {e:#}", s.name))),
+                }
+            }
+            post.say(Say::Follow(done));
+        });
+    }
+    fn follow_done(&mut self, list: Vec<(Id, bool, Vec<(f64, f64, bool)>)>) {
+        let n = list.len();
+        self.edit(None, |p| for (id, wide, path) in list {
+            let Some(c) = p.clip_mut(&id) else { continue };
+            c.fit = Fit::Cover;
+            c.transform = Transform { rotation: c.transform.rotation, ..Transform::default() };
+            for k in [KeyProperty::X, KeyProperty::Y, KeyProperty::Scale] { c.keys.remove(&k); }
+            let k = if wide { KeyProperty::X } else { KeyProperty::Y };
+            if path.len() == 1 { if wide { c.transform.x = round(path[0].1); } else { c.transform.y = round(path[0].1); } }
+            else if !path.is_empty() {
+                let mut keys: Vec<vidiem_core::model::Key> = vec![];
+                for (at, v, jump) in path {
+                    // At a new scene the old place is held until just before it
+                    if jump && let Some(l) = keys.last().copied() { keys.push(vidiem_core::model::Key { at: round(at - 0.002).max(l.at + 0.001), value: l.value, ease: Ease::Linear }); }
+                    keys.push(vidiem_core::model::Key { at: round(at), value: round(v), ease: Ease::Linear });
+                }
+                c.keys.insert(k, keys);
+            }
+            p.changed = now_ms();
+        });
+        if n > 0 { self.toast(t("The picture now follows the people."), false); }
     }
     pub fn relink(&mut self, id: &str, path: &Path) {
         match media::probe(path) {
@@ -475,7 +528,7 @@ impl eframe::App for App {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !dropped.is_empty() { if !self.open { self.fresh(1920, 1080); } self.import(dropped, None); }
         if self.open {
-            { let c = ctx.clone(); self.store.need(&self.p, move || c.request_repaint()); }
+            { let c = ctx.clone(); let at = self.time(); self.store.need(&self.p, at, move || c.request_repaint()); }
             self.keys(&ctx);
             if self.player.playing() { let (at, d) = (self.time(), self.p.duration()); if (self.player.rate() > 0.0 && at >= d) || (self.player.rate() < 0.0 && at <= 0.0) { self.player.stop(); self.seek(at); } ctx.request_repaint(); }
             if self.full {

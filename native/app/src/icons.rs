@@ -23,6 +23,7 @@ pub const MAXIMIZE: &str = "\u{e112}";
 pub const MINIMIZE: &str = "\u{e11a}";
 pub const SCISSORS: &str = "\u{e14e}";
 pub const SLICE: &str = "\u{e2f0}";
+pub const SCAN_FACE: &str = "\u{e371}";
 pub const TRASH_2: &str = "\u{e18e}";
 pub const COPY: &str = "\u{e09e}";
 pub const MIC: &str = "\u{e118}";

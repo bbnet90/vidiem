@@ -33,7 +33,7 @@ impl App {
             let to = if to.extension().is_none() { to.with_extension(ext) } else { to };
             post.say(Say::Export(Step::Start(to.clone())));
             // A file has to be looked through before its shaking can be taken away
-            while !store.need(&p, || {}) && !stop.load(Relaxed) { std::thread::sleep(std::time::Duration::from_millis(50)); }
+            while !store.need(&p, 0.0, || {}) && !stop.load(Relaxed) { std::thread::sleep(std::time::Duration::from_millis(50)); }
             let k = post.clone();
             let r = export(&d, &q, p, o, &to, extras, stop.clone(), move |v| k.say(Say::Export(Step::Part(v))));
             post.say(Say::Export(match r { Ok(d) => Step::Done(to, d), Err(_) if stop.load(Relaxed) => Step::Failed(String::new()), Err(e) => Step::Failed(format!("{e:#}")) }));

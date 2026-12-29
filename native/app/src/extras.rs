@@ -9,7 +9,7 @@ use vidiem_engine::{compositor::{Mask, Steady}, media::Video, preview::Extras, s
 struct Moves { times: Vec<f64>, moves: Vec<Move>, cuts: Vec<usize>, fps: f64 }
 type Fixed = (Vec<Move>, f32);
 #[derive(Default)]
-pub struct Store { moves: Mutex<HashMap<Id, Arc<Moves>>>, smooth: Mutex<HashMap<(Id, i32), Arc<Vec<Fixed>>>>, asked: Mutex<HashMap<Id, f32>>, failed: Mutex<HashSet<Id>> }
+pub struct Store { pub people: Arc<crate::people::People>, moves: Mutex<HashMap<Id, Arc<Moves>>>, smooth: Mutex<HashMap<(Id, i32), Arc<Vec<Fixed>>>>, asked: Mutex<HashMap<Id, f32>>, failed: Mutex<HashSet<Id>> }
 
 impl Store {
     /// 0-1 while the file is looked through, None when nothing is running
@@ -24,8 +24,8 @@ impl Store {
         });
     }
     /// Starts every look the project needs. True when nothing is missing any more.
-    pub fn need(self: &Arc<Self>, p: &Project, tell: impl Fn() + Send + Clone + 'static) -> bool {
-        let mut all = true;
+    pub fn need(self: &Arc<Self>, p: &Project, time: f64, tell: impl Fn() + Send + Clone + 'static) -> bool {
+        let mut all = self.people.need(p, time, tell.clone());
         for c in p.clips().filter(|c| c.steady > 0.0 && c.kind == ClipKind::Video) {
             let Some(s) = p.source_of(c) else { continue };
             if self.moves.lock().contains_key(&s.id) || self.failed(&s.id) { continue; }
@@ -53,7 +53,7 @@ fn look(s: &Source, mut tell: impl FnMut(f32)) -> anyhow::Result<Moves> {
     Ok(m)
 }
 impl Extras for Store {
-    fn mask(&self, _: &Source, _: f64) -> Option<Arc<Mask>> { None }
+    fn mask(&self, s: &Source, time: f64) -> Option<Arc<Mask>> { self.people.mask(s, time) }
     fn steady(&self, c: &Clip, s: &Source, time: f64) -> Option<Steady> {
         let m = self.moves.lock().get(&s.id)?.clone();
         let key = (s.id.clone(), (c.steady * 100.0).round() as i32);

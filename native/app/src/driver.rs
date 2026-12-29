@@ -16,6 +16,8 @@ impl App {
                 "shot" => { let p = rest.to_string(); ctx.send_viewport_cmd(ViewportCommand::Screenshot(ScreenshotCallback::new(move |i: std::sync::Arc<ColorImage>| { let b: Vec<u8> = i.pixels().iter().flat_map(|c| [c.r(), c.g(), c.b()]).collect(); let [w, h] = i.size(); let r = image::save_buffer(&p, &b, w as u32, h as u32, image::ColorType::Rgb8); println!("SHOT {p} {r:?}"); }))); }
                 "import" => self.import(vec![rest.into()], None),
                 "fresh" => { let v: Vec<u32> = rest.split(' ').filter_map(|x| x.parse().ok()).collect(); self.fresh(v[0], v[1]); }
+                "ratio" => { let v: Vec<u32> = rest.split(' ').filter_map(|x| x.parse().ok()).collect(); self.edit(None, |p| { (p.width, p.height) = (v[0], v[1]); }); }
+                "follow" => { let ids = self.p.clips().map(|c| c.id.clone()).collect(); self.follow(ids); }
                 "open" => self.open_file(std::path::Path::new(rest)),
                 "stats" => { let mut v = std::mem::take(&mut self.stage.whole); v.sort_by(f32::total_cmp); let g = |k: f32| v.get(((v.len() as f32 * k) as usize).min(v.len().max(1) - 1)).copied().unwrap_or(0.0); println!("STATE {}", serde_json::json!({ "pictures": v.len(), "half": g(0.5), "p95": g(0.95), "worst": g(1.0), "late": std::mem::take(&mut self.stage.late), "fps": self.stage.shown_fps, "draw": self.stage.ms })); }
                 // set TRACK CLIP {"steady": 0.8}
