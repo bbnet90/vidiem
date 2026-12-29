@@ -932,6 +932,31 @@ fn resolve_overlaps(mut cues: Vec<Cue>) -> Vec<Cue> {
     result
 }
 
+/// Nobody can read a caption that is gone at once, and one without any length would be lost.
+/// It stays a little longer, or if the next one comes too soon, both become one.
+fn long_enough(cues: Vec<Cue>, last: f64) -> Vec<Cue> {
+    const LEAST: f64 = 0.25;
+    let mut out: Vec<Cue> = Vec::with_capacity(cues.len());
+    let mut rest = cues.into_iter().peekable();
+    while let Some(mut c) = rest.next() {
+        if c.end - c.start < LEAST {
+            match rest.peek_mut() {
+                Some(next) if next.start - c.start < LEAST => {
+                    let shift = (next.start - c.start).max(0.0);
+                    let mut words = c.words.take().unwrap_or_default();
+                    for w in &mut words { w.end = round(w.end.min(shift).max(w.at)); }
+                    words.extend(next.words.take().unwrap_or_default().into_iter().map(|w| Word { at: round(w.at + shift), end: round(w.end + shift), ..w }));
+                    *next = Cue { start: c.start, end: next.end.max(c.end), text: format!("{} {}", c.text, next.text), words: Some(words) };
+                    continue;
+                }
+                next => c.end = c.end.max(round((c.start + 0.7).min(next.map_or(last, |n| n.start)))),
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn make_cues(result: &TranscriptResult, offset: f64, options: &CueOptions) -> Vec<Cue> {
     let max_chars = if options.max_chars > 0 {
         options.max_chars
@@ -948,7 +973,8 @@ pub fn make_cues(result: &TranscriptResult, offset: f64, options: &CueOptions) -
     let mut raw = Vec::new();
     if let Some(words) = result.words.as_deref() {
         if !words.is_empty() {
-            raw = cues_from_words(words, safe_offset, max_chars, max_seconds);
+            let last = if options.duration > 0.0 { safe_offset + options.duration } else { f64::INFINITY };
+            raw = long_enough(cues_from_words(words, safe_offset, max_chars, max_seconds), last);
         }
     }
     if raw.is_empty() {
@@ -1636,6 +1662,17 @@ mod tests {
         ])
     }
 
+    #[test]
+    fn no_word_is_lost_because_it_is_short() {
+        let w = |a: f64, b: f64, t: &str| TranscriptWord { start: a, end: b, word: t.into() };
+        let said = vec![w(1.0, 1.5, " Bitti."), w(5.0, 5.01, " Avrupa."), w(5.02, 5.6, " Nispeden"), w(5.6, 6.2, " küçük."), w(8.0, 8.0, " Evet."), w(9.9, 9.93, " Son.")];
+        let r = TranscriptResult { text: String::new(), segments: None, words: Some(said) };
+        let c = make_cues(&r, 0.0, &CueOptions { max_chars: 42, max_seconds: 5.0, duration: 10.4 });
+        let seen: Vec<_> = c.iter().map(|c| (c.start, c.end, c.text.as_str())).collect();
+        assert_eq!(seen, [(1.0, 1.5, "Bitti."), (5.0, 6.2, "Avrupa. Nispeden küçük."), (8.0, 8.7, "Evet."), (9.9, 10.4, "Son.")]);
+        let t = c[1].words.as_ref().unwrap();
+        assert_eq!(t.iter().map(|w| (w.at, w.text.as_str())).collect::<Vec<_>>(), [(0.0, "Avrupa."), (0.02, "Nispeden"), (0.6, "küçük.")]);
+    }
     #[test]
     fn format_time_formats_hms_and_ms_with_comma_or_dot() {
         assert_eq!(format_time(3723.456, ","), "01:02:03,456");

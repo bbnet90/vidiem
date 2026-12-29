@@ -42,15 +42,15 @@ fn run(kit: &Path, model: &Path, language: &str, sound: &[f32], slow: bool, stop
         s.spawn(move || { for part in sound.chunks(1 << 16) { let b: Vec<u8> = part.iter().flat_map(|x| x.to_le_bytes()).collect(); if to.write_all(&b).is_err() { break; } } });
         let why = s.spawn(move || { let mut b = vec![]; let _ = bad.read_to_end(&mut b); String::from_utf8_lossy(&b).trim().lines().last().unwrap_or("").to_string() });
         let (tx, rx) = crossbeam_channel::unbounded();
-        s.spawn(move || for l in BufReader::new(from).lines() { let Ok(l) = l else { break }; if tx.send(l).is_err() { break; } });
-        let (mut out, mut spoken, mut whole) = (vec![], String::new(), false);
+        s.spawn(move || for l in BufReader::new(from).split(b'\n') { let Ok(l) = l else { break }; if tx.send(String::from_utf8_lossy(&l).into_owned()).is_err() { break; } });
+        let (mut out, mut spoken, mut whole, mut odd) = (vec![], String::new(), false, false);
         loop {
             if stop.load(Relaxed) { let _ = child.kill(); break; }
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(l) => match line(&l) {
                     Some(Line::Part { done, language, words }) => { out.extend(words); spoken = language; step(done.clamp(0.0, 1.0)); }
                     Some(Line::End) => whole = true,
-                    None => {}
+                    None => odd = true, // a part that is lost must not go unnoticed
                 },
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
@@ -60,7 +60,7 @@ fn run(kit: &Path, model: &Path, language: &str, sound: &[f32], slow: bool, stop
         let why = why.join().unwrap_or_default();
         if stop.load(Relaxed) { bail!("stopped"); }
         let end = end?;
-        if !whole || !end.success() { bail!("{}", if why.is_empty() { format!("{PROGRAM}: {end}") } else { why }); }
+        if !whole || odd || !end.success() { bail!("{}", if why.is_empty() { format!("{PROGRAM}: {end}") } else { why }); }
         Ok((out, spoken))
     });
     r
@@ -105,6 +105,8 @@ mod tests {
         let d = fake("bad", "echo 'the speech model cannot be read' >&2; exit 1");
         assert!(go(&d, &AtomicBool::new(false), &mut vec![]).unwrap_err().to_string().contains("cannot be read"));
         // An end that is missing is an error too: half of the captions must not look like all of them
+        let d = fake("odd", &format!("cat >/dev/null\n{PART}\necho '{{broken'\necho '{{\"end\":true}}'"));
+        assert!(go(&d, &AtomicBool::new(false), &mut vec![]).is_err());
         let d = fake("half", &format!("cat >/dev/null\n{PART}"));
         assert!(go(&d, &AtomicBool::new(false), &mut vec![]).is_err());
     }

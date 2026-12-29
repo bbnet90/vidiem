@@ -89,7 +89,8 @@ impl App {
         }
     }
     pub fn add_cues(&mut self, cues: Vec<Cue>) {
-        if cues.is_empty() { self.toast(t("No captions were found in this file"), true); return; }
+        // Before anything old is taken away: one that is too short to be seen does not count
+        if !cues.iter().any(|q| q.end - round(q.start) >= 0.05) { self.toast(t("No captions were found in this file"), true); return; }
         // New captions look like the ones that are there
         let old = self.p.clips().find(|c| c.caption).cloned();
         let style = old.as_ref().and_then(|c| c.text.clone()).unwrap_or(TextStyle { size: 0.055, bold: true, outline: Some(Outline { colour: "#000000".into(), width: 0.06 }), max_width: 0.84, ..Default::default() });
@@ -148,6 +149,7 @@ impl App {
         head(ui, t("Automatic"));
         if let Some((stop, say)) = &self.captions.busy {
             ui.horizontal(|ui| { ui.spinner(); ui.label(say); });
+            if *say == tf("Recognising the speech: {0}", "0%") { dim(ui, t("The first time takes a little longer.")); }
             if ui.button(t("Stop")).clicked() { stop.store(true, Relaxed); self.captions.busy = None; }
         } else {
             let mut s = self.settings.clone();

@@ -19,15 +19,22 @@ fn load(url: &str, to: &Path, bytes: u64, sum: &str, stop: &AtomicBool, mut step
     let bad = |e: &dyn std::fmt::Display| tf("The download did not work: {0}", e);
     std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| bad(&e))?;
     let part = part(to);
+    // One that was just stopped may still be busy with its last piece
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = loop {
+        match ONE.try_lock() { Ok(g) => break g, Err(std::sync::TryLockError::Poisoned(g)) => break g.into_inner(), Err(_) if stop.load(Relaxed) => return Err(String::new()), Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)) }
+    };
     let mut f = std::fs::OpenOptions::new().read(true).append(true).create(true).open(&part).map_err(|e| bad(&e))?;
     let mut have = f.metadata().map_err(|e| bad(&e))?.len();
     if have > bytes { f.set_len(0).map_err(|e| bad(&e))?; have = 0; }
     if have < bytes {
         // No limit for the whole, only for the silence between two pieces
         let wait = Some(std::time::Duration::from_secs(30));
-        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(wait).timeout_recv_response(wait).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_connect(wait).timeout_recv_response(wait).timeout_per_read(wait).build().into();
         let mut r = agent.get(url).header("Range", &format!("bytes={have}-")).call().map_err(|e| bad(&e))?;
-        match r.status().as_u16() { 206 => {} 200 => { f.set_len(0).map_err(|e| bad(&e))?; have = 0; } s => return Err(bad(&s)) }
+        // A piece from another place would spoil everything that is there already
+        let place = r.headers().get("Content-Range").and_then(|x| x.to_str().ok()).map(|x| x.starts_with(&format!("bytes {have}-")));
+        match r.status().as_u16() { 206 if place != Some(false) => {} 206 | 416 => { f.set_len(0).map_err(|e| bad(&e))?; return Err(bad(&t("the connection was lost. Try again, it goes on from here."))); } 200 => { f.set_len(0).map_err(|e| bad(&e))?; have = 0; } s => return Err(bad(&s)) }
         let mut from = r.body_mut().as_reader().take(bytes - have + 1);
         let mut b = vec![0; 1 << 17];
         loop {
