@@ -1,5 +1,5 @@
-//! Automatic captions with the user's own OpenRouter key, and caption files.
-use crate::{app::*, icons as i, theme::*, tr::*};
+//! Automatic captions, on this computer or with the user's own OpenRouter key, and caption files.
+use crate::{app::*, fetch, icons as i, theme::*, tr::*};
 use egui::*;
 #[allow(unused_imports)]
 use egui::{Align, Key};
@@ -13,9 +13,9 @@ const PLACE: &str = "https://openrouter.ai/api/v1/audio/transcriptions";
 const MODELS: [&str; 3] = ["openai/whisper-large-v3-turbo", "openai/whisper-large-v3", "openai/whisper-1"];
 const SPEECH: [(&str, &str); 15] = [("", "Detect by itself"), ("tr", "Türkçe"), ("en", "English"), ("de", "Deutsch"), ("fr", "Français"), ("es", "Español"), ("it", "Italiano"), ("ar", "العربية"), ("ru", "Русский"), ("az", "Azərbaycanca"), ("nl", "Nederlands"), ("pt", "Português"), ("ja", "日本語"), ("ko", "한국어"), ("zh", "中文")];
 
-pub enum Step { Part(usize, usize), Done(Id, Vec<Cue>, Option<f64>), Failed(String) }
+pub enum Step { Part(usize, usize), Heard(f64), Loaded(f64), Ready, Done(Id, Vec<Cue>, Option<f64>), Failed(String) }
 #[derive(Default)]
-pub struct State { busy: Option<(Arc<AtomicBool>, String)>, key: String, find: String, put: String }
+pub struct State { busy: Option<(Arc<AtomicBool>, String)>, kit: Option<bool>, key: String, find: String, put: String }
 
 fn ask(key: &str, body: &serde_json::Value) -> Result<ReadAnswerOk, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(180))).build().into();
@@ -42,7 +42,15 @@ impl App {
                 let mut q = (*p).clone();
                 // Music would only disturb
                 for c in q.tracks.iter_mut().flat_map(|t| &mut t.clips) { if c.duck.is_some() { c.muted = true; } }
+                let kit = if s.online { None } else { vidiem_engine::hear::kit() };
                 let sound = vidiem_engine::sound::Mixer::default().speech(&q, 0.0, q.duration());
+                if let Some(kit) = kit {
+                    post.say(Say::Captions(Step::Heard(0.0)));
+                    let (words, _) = vidiem_engine::hear::words(&kit, &fetch::place(fetch::model(&s.listen)), &s.speech, &sound, &stop, |x| post.say(Say::Captions(Step::Heard(x)))).map_err(|e| tf("The speech could not be recognised: {0}", e))?;
+                    if words.is_empty() { return Err(t("No speech was found").into()); }
+                    let r = TranscriptResult { text: String::new(), segments: None, words: Some(words) };
+                    return Ok((make_cues(&r, 0.0, &CueOptions { max_chars: 42, max_seconds: 5.0, duration: q.duration() }), None));
+                }
                 let parts = chunk_plan(&sound, 16000.0, 300.0);
                 if parts.is_empty() { return Err(t("No speech was found").into()); }
                 let (mut cues, mut cost) = (vec![], None);
@@ -60,9 +68,22 @@ impl App {
             post.say(Say::Captions(match r { Ok((c, k)) => Step::Done(p.id.clone(), c, k), Err(e) => Step::Failed(e) }));
         });
     }
+    fn load_model(&mut self) {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.captions.busy = Some((stop.clone(), tf("Downloading: {0}", "0%")));
+        let m = fetch::model(&self.settings.listen);
+        self.post.run(move |post| {
+            let mut told = 0;
+            let r = fetch::get(m, &stop, |x| { let n = (x * 100.0) as u32; if n != told { told = n; post.say(Say::Captions(Step::Loaded(x))); } });
+            if !stop.load(Relaxed) { post.say(Say::Captions(match r { Ok(()) => Step::Ready, Err(e) => Step::Failed(e) })); }
+        });
+    }
     pub fn captions_step(&mut self, s: Step) {
         match s {
             Step::Part(a, b) => if let Some(x) = &mut self.captions.busy { x.1 = tf("Part {0}", format!("{a} / {b}")); },
+            Step::Heard(x) => if let Some(b) = &mut self.captions.busy { b.1 = tf("Recognising the speech: {0}", format!("{:.0}%", x * 100.0)); },
+            Step::Loaded(x) => if let Some(b) = &mut self.captions.busy { b.1 = tf("Downloading: {0}", format!("{:.0}%", x * 100.0)); },
+            Step::Ready => { self.captions.busy = None; self.toast(t("The speech model is ready."), false); }
             Step::Failed(e) => { self.captions.busy = None; if !e.is_empty() { self.toast(e, true); } }
             Step::Done(id, cues, cost) => { self.captions.busy = None; if id == self.p.id { let n = cues.len(); self.add_cues(cues); let mut m = tf("{0} captions were made.", n); if let Some(c) = cost { m += &format!(" (${c:.4})"); } self.toast(m, false); } }
         }
@@ -128,22 +149,41 @@ impl App {
         if let Some((stop, say)) = &self.captions.busy {
             ui.horizontal(|ui| { ui.spinner(); ui.label(say); });
             if ui.button(t("Stop")).clicked() { stop.store(true, Relaxed); self.captions.busy = None; }
-        } else if self.settings.key.is_empty() {
-            dim(ui, t("The sound is sent to OpenRouter with your own key. Videos and pictures are not sent."));
-            ui.add(TextEdit::singleline(&mut self.captions.key).password(true).hint_text(t("OpenRouter key")).desired_width(f32::INFINITY));
-            dim(ui, t("It is kept on this computer in a file that only you can read. You pay OpenRouter for what you use."));
-            if ui.add_enabled(self.captions.key.trim().len() > 10, Button::new(t("Save the key"))).clicked() { self.settings.key = std::mem::take(&mut self.captions.key).trim().into(); if let Err(e) = self.settings.save() { self.toast(e.to_string(), true); } }
         } else {
             let mut s = self.settings.clone();
-            let mut m = MODELS.iter().position(|m| *m == s.model).unwrap_or(0);
-            if choice(ui, "model", t("Model"), &mut m, &[(0, "Whisper v3 Turbo"), (1, "Whisper v3"), (2, "Whisper 1")]) { s.model = MODELS[m].into(); }
+            let kit = self.captions.kit.get_or_insert_with(|| vidiem_engine::hear::kit().is_some());
+            if *kit { choice(ui, "where", t("Where"), &mut s.online, &[(false, t("On this computer")), (true, "OpenRouter")]); } else { s.online = true; }
             let mut l = SPEECH.iter().position(|x| x.0 == s.speech).unwrap_or(0);
             let list: Vec<(usize, &str)> = SPEECH.iter().enumerate().map(|(n, x)| (n, t(x.1))).collect();
             if choice(ui, "speech", t("Spoken language"), &mut l, &list) { s.speech = SPEECH[l].0.into(); }
-            if s.model != self.settings.model || s.speech != self.settings.speech { self.settings = s; let _ = self.settings.save(); }
-            if main_button(ui, i::CAPTIONS, t("Make captions"), true).clicked() && self.p.duration() > 0.0 { self.start_captions(); }
-            dim(ui, t("The sound is sent to OpenRouter with your own key. Videos and pictures are not sent."));
-            if ui.small_button(t("Forget the key")).clicked() { self.settings.key.clear(); let _ = self.settings.save(); }
+            if !s.online {
+                let mut m = vidiem_engine::hear::MODELS.iter().position(|m| m.id == s.listen).unwrap_or(0);
+                if choice(ui, "listen", t("Model"), &mut m, &[(0, t("Best (0.6 GB)")), (1, t("Small (0.2 GB), more mistakes"))]) { s.listen = vidiem_engine::hear::MODELS[m].id.into(); }
+            } else if !s.key.is_empty() {
+                let mut m = MODELS.iter().position(|m| *m == s.model).unwrap_or(0);
+                if choice(ui, "model", t("Model"), &mut m, &[(0, "Whisper v3 Turbo"), (1, "Whisper v3"), (2, "Whisper 1")]) { s.model = MODELS[m].into(); }
+            }
+            if s.model != self.settings.model || s.speech != self.settings.speech || s.listen != self.settings.listen || (*kit && s.online != self.settings.online) { self.settings = s.clone(); let _ = self.settings.save(); }
+            if !s.online {
+                let m = fetch::model(&s.listen);
+                if fetch::here(m) {
+                    if main_button(ui, i::CAPTIONS, t("Make captions"), true).clicked() && self.p.duration() > 0.0 { self.start_captions(); }
+                    dim(ui, t("Works without the internet. The sound never leaves this computer."));
+                    if ui.small_button(t("Delete the speech model")).clicked() { if let Err(e) = fetch::remove(m) { self.toast(e.to_string(), true); } }
+                } else {
+                    if main_button(ui, i::CAPTIONS, t("Download the speech model"), true).clicked() { self.load_model(); }
+                    dim(ui, t("Needed only once, from huggingface.co. After that it works without the internet, and the sound never leaves this computer."));
+                }
+            } else if s.key.is_empty() {
+                dim(ui, t("The sound is sent to OpenRouter with your own key. Videos and pictures are not sent."));
+                ui.add(TextEdit::singleline(&mut self.captions.key).password(true).hint_text(t("OpenRouter key")).desired_width(f32::INFINITY));
+                dim(ui, t("It is kept on this computer in a file that only you can read. You pay OpenRouter for what you use."));
+                if ui.add_enabled(self.captions.key.trim().len() > 10, Button::new(t("Save the key"))).clicked() { self.settings.key = std::mem::take(&mut self.captions.key).trim().into(); if let Err(e) = self.settings.save() { self.toast(e.to_string(), true); } }
+            } else {
+                if main_button(ui, i::CAPTIONS, t("Make captions"), true).clicked() && self.p.duration() > 0.0 { self.start_captions(); }
+                dim(ui, t("The sound is sent to OpenRouter with your own key. Videos and pictures are not sent."));
+                if ui.small_button(t("Forget the key")).clicked() { self.settings.key.clear(); let _ = self.settings.save(); }
+            }
         }
         ui.separator();
         head(ui, t("Caption files"));

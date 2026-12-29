@@ -6,6 +6,7 @@ edition.workspace = true
 vidiem-core = { path = "../core" }
 ffmpeg-next.workspace = true
 anyhow.workspace = true
+serde_json.workspace = true
 realfft = "3"
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash", "fontconfig"] }
 tiny-skia = "0.12"

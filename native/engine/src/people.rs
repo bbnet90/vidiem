@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 pub struct Kit { env: Environment, folder: PathBuf }
 const RUNTIME: &str = "libonnxruntime.so";
-fn folders() -> Vec<PathBuf> {
+pub fn folders() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::env::var_os("VIDIEM_AI").map(PathBuf::from).into_iter().collect();
     if let Ok(e) = std::env::current_exe().and_then(|e| e.canonicalize()) && let Some(d) = e.parent() { v.push(d.join("ai")); v.push(d.join("../lib/vidiem/ai")); }
     v

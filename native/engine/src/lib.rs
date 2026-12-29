@@ -1,6 +1,7 @@
 pub mod compositor;
 pub mod denoise;
 pub mod export;
+pub mod hear;
 pub mod listen;
 pub mod loudness;
 pub mod media;

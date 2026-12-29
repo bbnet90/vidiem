@@ -9,11 +9,11 @@ fn projects() -> PathBuf { folder().join("projects") }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub turkish: bool, /** The user's own key; only sent to OpenRouter */ pub key: String, pub model: String, pub speech: String, pub export_short: u32, pub export_fps: f64, pub export_quality: u8, pub export_codec: u8, pub export_folder: String, pub sharp: u8, /** Play again from the start */ pub again: bool, /** Lines over the picture: 0 none, 1 thirds, 2 safe edge, 3 what phone apps cover */ pub lines: u8, /** Order of the files: 0 as added, 1 name, 2 length */ pub order: u8 }
+pub struct Settings { pub turkish: bool, /** The user's own key; only sent to OpenRouter */ pub key: String, pub model: String, pub speech: String, /** Captions through OpenRouter instead of on this computer */ pub online: bool, /** The speech model on this computer */ pub listen: String, pub export_short: u32, pub export_fps: f64, pub export_quality: u8, pub export_codec: u8, pub export_folder: String, pub sharp: u8, /** Play again from the start */ pub again: bool, /** Lines over the picture: 0 none, 1 thirds, 2 safe edge, 3 what phone apps cover */ pub lines: u8, /** Order of the files: 0 as added, 1 name, 2 length */ pub order: u8 }
 impl Default for Settings {
     fn default() -> Self {
         let l = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
-        Self { turkish: l.starts_with("tr"), key: String::new(), model: "openai/whisper-large-v3-turbo".into(), speech: String::new(), export_short: 1080, export_fps: 0.0, export_quality: 1, export_codec: 0, export_folder: String::new(), sharp: 0, again: false, lines: 0, order: 0 }
+        Self { turkish: l.starts_with("tr"), key: String::new(), model: "openai/whisper-large-v3-turbo".into(), speech: String::new(), online: false, listen: "turbo".into(), export_short: 1080, export_fps: 0.0, export_quality: 1, export_codec: 0, export_folder: String::new(), sharp: 0, again: false, lines: 0, order: 0 }
     }
 }
 impl Settings {

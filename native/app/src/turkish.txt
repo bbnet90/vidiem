@@ -616,3 +616,18 @@ Rise	Yükselme
 Smooth slow motion	Yumuşak ağır çekim
 Words at once	Aynı anda kelime
 Box behind the spoken word	Söylenen kelimenin arkasında kutu
+The download did not work: {0}	İndirme olmadı: {0}
+the connection was lost. Try again, it goes on from here.	bağlantı koptu. Yeniden dene, kaldığı yerden sürer.
+the file is damaged. Try again.	dosya bozuk. Yeniden dene.
+The speech could not be recognised: {0}	Konuşma tanınamadı: {0}
+Downloading: {0}	İndiriliyor: {0}
+Recognising the speech: {0}	Konuşma tanınıyor: {0}
+The speech model is ready.	Ses modeli hazır.
+On this computer	Bu bilgisayarda
+Best (0.6 GB)	En iyi (0,6 GB)
+Small (0.2 GB), more mistakes	Küçük (0,2 GB), daha çok hata
+Works without the internet. The sound never leaves this computer.	İnternetsiz çalışır. Ses bu bilgisayardan çıkmaz.
+Delete the speech model	Ses modelini sil
+Download the speech model	Ses modelini indir
+Needed only once, from huggingface.co. After that it works without the internet, and the sound never leaves this computer.	Yalnızca bir kez, huggingface.co'dan indirilir. Sonra internetsiz çalışır ve ses bu bilgisayardan çıkmaz.
+Where	Yer
