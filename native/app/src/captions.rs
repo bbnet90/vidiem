@@ -32,6 +32,7 @@ fn ask(key: &str, body: &serde_json::Value) -> Result<ReadAnswerOk, String> {
 }
 
 impl App {
+    pub fn stop_captions(&mut self) { if let Some((stop, _)) = self.captions.busy.take() { stop.store(true, Relaxed); } }
     fn start_captions(&mut self) {
         let stop = Arc::new(AtomicBool::new(false));
         self.captions.busy = Some((stop.clone(), t("Listening to the project…").into()));
@@ -48,7 +49,7 @@ impl App {
                 for (n, c) in parts.iter().enumerate() {
                     if stop.load(Relaxed) { return Err(String::new()); }
                     post.say(Say::Captions(Step::Part(n + 1, parts.len())));
-                    let wav = wav_file(&sound[(c.from * 16000.0) as usize..((c.to * 16000.0) as usize).min(sound.len())], 16000.0);
+                    let wav = wav_file({ let to = ((c.to * 16000.0) as usize).min(sound.len()); &sound[((c.from * 16000.0) as usize).min(to)..to] }, 16000.0);
                     let a = ask(&s.key, &request_body(&to_base64(&wav), &s.model, (!s.speech.is_empty()).then_some(s.speech.as_str())))?;
                     if let Some(k) = a.cost { *cost.get_or_insert(0.0) += k; }
                     cues.extend(make_cues(&a.result, c.from, &CueOptions { max_chars: 42, max_seconds: 5.0, duration: c.to - c.from }));

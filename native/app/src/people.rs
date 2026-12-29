@@ -32,7 +32,8 @@ impl People {
         if clips.is_empty() || kit().is_none() { return true; }
         let mut list: Vec<(f64, &Source, i64)> = vec![];
         {
-            let (r, w) = (self.ready.lock(), self.work.lock());
+            // Always this one first: the workers do the same
+            let (w, r) = (self.work.lock(), self.ready.lock());
             for c in clips {
                 let Some(s) = p.source_of(c) else { continue };
                 if w.failed.contains_key(&s.id) { continue; }
@@ -56,6 +57,15 @@ impl People {
         while w.running < WORKERS { w.running += 1; let (me, tell) = (self.clone(), tell.clone()); std::thread::spawn(move || me.labour(tell)); }
         self.wake.notify_all();
         false
+    }
+    /// The file behind this id is another one now
+    pub fn forget(&self, id: &str) {
+        let mut w = self.work.lock();
+        w.failed.remove(id);
+        w.wanted.retain(|x| x.0.id != id);
+        self.ready.lock().retain(|k, _| k.0 != id);
+        self.open.lock().retain(|o| o.0 != id);
+        *self.last.lock() = (-1, -1);
     }
     fn labour(self: Arc<Self>, tell: impl Fn()) {
         // The window and the playing video come first

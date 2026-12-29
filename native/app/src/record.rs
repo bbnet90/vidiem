@@ -11,6 +11,7 @@ impl Recorder {
         let d = cpal::default_host().default_input_device().ok_or_else(|| anyhow::anyhow!(t("No microphone was found")))?;
         let c = d.default_input_config()?;
         let (rate, many) = (c.sample_rate(), c.channels() as usize);
+        anyhow::ensure!(rate > 0 && many > 0, t("No microphone was found"));
         let data = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * 60)));
         let to = data.clone();
         let config = cpal::StreamConfig { channels: c.channels(), sample_rate: rate, buffer_size: cpal::BufferSize::Default };
@@ -29,8 +30,12 @@ impl App {
                 self.seek(at);
                 let v = std::mem::take(&mut *r.data.lock());
                 if v.len() < r.rate as usize / 5 { self.toast(t("Nothing was recorded"), true); return; }
+                let (rate, at) = (r.rate, r.at);
+                // Long recordings take a while to write
+                self.post.run(move |post| {
                 let file = crate::files::media().join(format!("{} {}.wav", t("Voice"), now_ms() as u64 / 1000));
-                match std::fs::write(&file, vidiem_core::captions::wav_file(&v, r.rate as f64)) { Ok(()) => self.import(vec![file], Some((r.at, None))), Err(e) => self.toast(e.to_string(), true) }
+                match std::fs::write(&file, vidiem_core::captions::wav_file(&v, rate as f64)) { Ok(()) => read_files(post, vec![file], Some((at, None))), Err(e) => post.say(Say::Bad(e.to_string())) }
+                });
             }
         }
     }

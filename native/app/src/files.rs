@@ -26,12 +26,13 @@ pub fn write(path: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let dir = path.parent().context("no folder")?;
     std::fs::create_dir_all(dir)?;
-    let part = path.with_extension("part");
+    // Every write has a name of its own: the project and its picture are written at the same time
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let part = dir.join(format!("{}.{}-{}.part", path.file_name().context("no name")?.to_string_lossy(), std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&part)?;
-    f.write_all(data)?;
-    f.sync_data()?;
-    std::fs::rename(&part, path)?;
-    Ok(())
+    let done = f.write_all(data).and_then(|_| f.sync_data()).and_then(|_| std::fs::rename(&part, path));
+    if done.is_err() { let _ = std::fs::remove_file(&part); }
+    Ok(done?)
 }
 fn safe(id: &str) -> bool { !id.is_empty() && id.len() < 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') }
 pub fn save(p: &Project) -> Result<()> { anyhow::ensure!(safe(&p.id), "bad project id"); write(&projects().join(format!("{}.json", p.id)), p.write().as_bytes()) }

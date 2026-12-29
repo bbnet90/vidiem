@@ -197,10 +197,12 @@ impl App {
                 let points = base.snap_points(std::slice::from_ref(id), Some(line));
                 let to = self.snapped(at, &points);
                 let mut q = (**base).clone();
-                if q.trim(id, *edge, to) { self.put(Some("trim"), q); }
+                q.trim(id, *edge, to);
+                // Also when it is back at its old place
+                if q.clip(id).map(|c| (c.start, c.duration, c.input)) != self.p.clip(id).map(|c| (c.start, c.duration, c.input)) { self.put(Some("trim"), q); }
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
-            Drag::Fade { id, start } => { let start = *start; self.edit(Some("fade"), |p| p.update(&[id.clone()], |c| { if start { c.fade_in = round((at - c.start).clamp(0.0, c.duration - c.fade_out)); } else { c.fade_out = round((c.end() - at).clamp(0.0, c.duration - c.fade_in)); } })); }
+            Drag::Fade { id, start } => { let start = *start; let pad = 12.0 / self.view.zoom as f64; self.edit(Some("fade"), |p| p.update(&[id.clone()], |c| { if start { c.fade_in = round((at - c.start - pad).clamp(0.0, (c.duration - c.fade_out).max(0.0))); } else { c.fade_out = round((c.end() - at - pad).clamp(0.0, (c.duration - c.fade_in).max(0.0))); } })); }
             Drag::Volume { id } => if let Some((_, r)) = self.p.find(id).and_then(|(tr, n)| rows.iter().find(|r| r.track == tr).map(|r| (n, self.rect(body, r, &self.p.tracks[tr].clips[n])))) {
                 let v = volume_at(r, p.y);
                 let line = self.time();
@@ -488,10 +490,14 @@ impl App {
     pub fn missing(&mut self, s: &Source) -> bool {
         let id = egui::Id::new(("missing", &s.path));
         let now = self.post.ctx.input(|i| i.time);
-        if let Some((v, at)) = self.post.ctx.data(|d| d.get_temp::<(bool, f64)>(id)) && now - at < 5.0 { return v; }
-        let v = !std::path::Path::new(&s.path).exists();
-        self.post.ctx.data_mut(|d| d.insert_temp(id, (v, now)));
-        v
+        let known = self.post.ctx.data(|d| d.get_temp::<(bool, f64)>(id));
+        if known.is_none_or(|k| now - k.1 >= 5.0) {
+            // A disk that sleeps must not stop the window
+            self.post.ctx.data_mut(|d| d.insert_temp(id, (known.is_some_and(|k| k.0), now)));
+            let path = s.path.clone();
+            self.post.run(move |post| { let v = !std::path::Path::new(&path).exists(); post.ctx.data_mut(|d| d.insert_temp(id, (v, now))); if known.map(|k| k.0) != Some(v) && (v || known.is_some()) { post.ctx.request_repaint(); } });
+        }
+        known.is_some_and(|k| k.0)
     }
     pub fn find_silence(&mut self) {
         let Some((c, p)) = self.sounding() else { return };

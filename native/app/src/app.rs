@@ -110,6 +110,10 @@ impl App {
         self.player.forget();
         self.preview.forget();
         self.sel.clear();
+        // Nothing of the last project may stay: its picture would become the cover of this one
+        self.shown = None;
+        self.export.fresh();
+        self.stop_captions();
         self.view = View::default();
         self.open = true;
         let missing = self.p.sources.iter().filter(|s| !Path::new(&s.path).exists()).count();
@@ -117,9 +121,10 @@ impl App {
     }
     pub fn fresh(&mut self, w: u32, h: u32) { let mut p = Project::new(t("New project"), w, h, 30.0); p.changed = 0.0; self.show_project(p); }
     pub fn open_file(&mut self, f: &Path) { match files::read(f) { Ok(p) => self.show_project(p), Err(e) => self.toast(format!("{}: {e}", t("Cannot open the project")), true) } }
-    pub fn save_now(&mut self) {
-        if !self.open || self.p.changed == self.saved { return; }
-        match files::save(&self.p) { Ok(()) => { self.saved = self.p.changed; self.cover(); } Err(e) => self.toast(format!("{}: {e}", t("Cannot save")), true) }
+    /// False when it could not be written; after a while it is tried again
+    pub fn save_now(&mut self) -> bool {
+        if !self.open || self.p.changed == self.saved { return true; }
+        match files::save(&self.p) { Ok(()) => { self.saved = self.p.changed; self.cover(); true } Err(e) => { self.touched = Instant::now() + Duration::from_secs(10); self.toast(format!("{}: {e:#}", t("Cannot save")), true); false } }
     }
     fn cover(&self) {
         let Some((_, target)) = &self.shown else { return };
@@ -129,7 +134,7 @@ impl App {
         let id = self.p.id.clone();
         std::thread::spawn(move || {
             let Some(i) = image::RgbaImage::from_raw(w, h, d) else { return };
-            let k = image::imageops::thumbnail(&i, (w * 180 / h).max(1), 180);
+            let k = image::imageops::thumbnail(&i, (w * 180 / h.max(1)).max(1), 180);
             let mut out = std::io::Cursor::new(vec![]);
             if k.write_to(&mut out, image::ImageFormat::Png).is_ok() { files::save_cover(&id, out.get_ref()); }
         });
@@ -333,7 +338,8 @@ impl App {
     fn cut_silence(&mut self, id: &str, list: &[(f64, f64)]) {
         if list.is_empty() { self.toast(t("No long pauses were found."), false); return; }
         let Some(c) = self.p.clip(id).cloned() else { return };
-        let main = self.p.find(id).is_some_and(|(t, _)| self.p.tracks[t].kind == TrackKind::Main);
+        let Some((track, _)) = self.p.find(id) else { return };
+        let main = self.p.tracks[track].kind == TrackKind::Main;
         let mut seconds = 0.0;
         self.edit(None, |p| for (a, b) in list.iter().rev() {
             let (a, b) = (round(a.max(c.start)), round(b.min(c.end())));
@@ -341,10 +347,11 @@ impl App {
             seconds += b - a;
             if main { p.cut_out(a, b); continue; }
             // On other tracks only this clip is cut
-            let inside = |p: &Project| p.clips().find(|x| x.source == c.source && x.start < b - EPS && x.end() > a + EPS).map(|x| x.id.clone());
+            let inside = |p: &Project| p.tracks.get(track)?.clips.iter().find(|x| x.source == c.source && x.start < b - EPS && x.end() > a + EPS).map(|x| x.id.clone());
             if let Some(x) = inside(p) { p.split(Some(&[x]), a); }
             if let Some(x) = inside(p) { p.split(Some(&[x]), b); }
-            if let Some(x) = inside(p) { p.delete(&[x]); }
+            // Too close to an edge nothing was split: then the piece is not only silence
+            if let Some(x) = inside(p).filter(|x| p.clip(x).is_some_and(|x| x.start > a - 0.03 && x.end() < b + 0.03)) { p.delete(&[x]); }
         });
         self.toast(tf("{0} seconds of silence were cut out. Ctrl+Z brings them back.", format!("{seconds:.1}")), false);
     }
@@ -407,7 +414,7 @@ impl App {
                 // Other missing files are often in the same folder
                 let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
                 self.edit(None, |p| { for s in &mut p.sources { if s.id == id { *s = Source { id: s.id.clone(), ..n.clone() }; } else if !Path::new(&s.path).exists() { let q = dir.join(&s.name); if std::fs::metadata(&q).is_ok_and(|m| s.size == 0 || m.len() == s.size) { s.path = q.to_string_lossy().into(); } } } p.changed = now_ms(); });
-                for s in self.p.sources.clone() { self.thumbs.forget(&s.id); self.waves.forget(&s.id); }
+                for s in self.p.sources.clone() { self.thumbs.forget(&s.id); self.waves.forget(&s.id); self.store.forget(&s.id); }
                 self.player.forget();
                 self.preview.forget();
             }
@@ -421,7 +428,7 @@ impl App {
         let (n, c, s, cs) = (Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::COMMAND | Modifiers::SHIFT);
         if has(cs, Key::Z) || has(c, Key::Y) { self.redo(); }
         if has(c, Key::Z) { self.undo(); }
-        if has(c, Key::S) { self.p = Arc::new(Project { changed: now_ms(), ..(*self.p).clone() }); self.save_now(); self.toast(t("Saved"), false); }
+        if has(c, Key::S) { self.saved = -1.0; if self.save_now() { self.toast(t("Saved"), false); } }
         if has(c, Key::I) { self.pick_media(false); }
         if has(c, Key::E) { self.export.open = true; }
         if has(cs, Key::V) { self.paste_look(); }
@@ -507,7 +514,7 @@ impl App {
     }
 }
 
-fn read_files(post: &Post, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>) {
+pub fn read_files(post: &Post, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>) {
     let (mut sources, mut failed) = (vec![], vec![]);
     for f in files {
         if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt") || e.eq_ignore_ascii_case("vtt")) {

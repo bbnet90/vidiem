@@ -34,6 +34,7 @@ impl Store {
         }
         all
     }
+    pub fn forget(&self, id: &str) { self.people.forget(id); self.moves.lock().remove(id); self.smooth.lock().retain(|k, _| k.0 != id); self.failed.lock().remove(id); }
     pub fn failed(&self, id: &str) -> bool { self.failed.lock().contains(id) }
 }
 fn look(s: &Source, mut tell: impl FnMut(f32)) -> anyhow::Result<Moves> {

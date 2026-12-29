@@ -29,7 +29,7 @@ impl Live {
 /// How fast the file runs for this clip while the timeline runs with `rate`
 fn speed(c: &Clip, time: f64, rate: f64) -> f64 {
     if rate == 0.0 || c.kind != ClipKind::Video { return 0.0; }
-    let at = time.clamp(c.start, c.end() - 0.02);
+    let at = time.clamp(c.start, (c.end() - 0.02).max(c.start));
     (c.source_time(at + 0.02) - c.source_time(at)) / 0.02 * rate
 }
 impl Pictures for Live {

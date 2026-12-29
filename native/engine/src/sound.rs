@@ -60,7 +60,7 @@ impl SoundFile {
     /// Adds the next decoded samples to `rest`. False at the end.
     fn more(&mut self) -> bool {
         let mut f = ff::frame::Audio::empty();
-        let mut broken = 0;
+        let (mut broken, mut over) = (0, false);
         loop {
             match self.decoder.receive_frame(&mut f) {
                 Ok(()) => break,
@@ -71,7 +71,7 @@ impl SoundFile {
             let mut p = ff::Packet::empty();
             match p.read(&mut self.input) {
                 Ok(()) => if p.stream() == self.stream { let _ = self.decoder.send_packet(&p); },
-                Err(_) => { let _ = self.decoder.send_eof(); }
+                Err(_) => { if over { self.ended = true; return false; } over = true; let _ = self.decoder.send_eof(); }
             }
         }
         if f.channel_layout().is_empty() { f.set_channel_layout(ff::ChannelLayout::default(f.channels() as i32)); }
@@ -82,7 +82,9 @@ impl SoundFile {
             match have {
                 None => self.next = Some(at),
                 // A hole in the file: silence, so that the rest keeps its place
-                Some(h) if at > h + 2400 => { let n = ((at - h) as usize).min(RATE * 60); for s in &mut self.rest { s.resize(s.len() + n, 0.0); } }
+                // A jump of minutes is a broken time, not a hole
+                Some(h) if at > h + RATE as i64 * 600 => {}
+                Some(h) if at > h + 2400 => { let n = (at - h) as usize; for s in &mut self.rest { s.resize(s.len() + n, 0.0); } }
                 _ => {}
             }
         } else if have.is_none() { self.next = Some(0); }

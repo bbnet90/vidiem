@@ -4,7 +4,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_queue::ArrayQueue;
 use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use vidiem_core::model::Project;
 
@@ -13,7 +13,7 @@ const BLOCK: usize = 2048;
 
 struct Heard { /** Samples that left the queue since the start */ count: u64, at: Instant, delay: f64, since: u64 }
 struct Work { project: Arc<Project>, /** Next sample of the timeline to mix */ next: i64, playing: bool, run: u64, closed: bool, forget: bool }
-struct Shared { queue: ArrayQueue<[f32; 2]>, work: Mutex<Work>, wake: Condvar, heard: Mutex<Heard>, drain: AtomicBool, level: [AtomicU32; 2], volume: AtomicU32 }
+struct Shared { queue: ArrayQueue<[f32; 2]>, work: Mutex<Work>, wake: Condvar, heard: Mutex<Heard>, /** Samples that sounded while the clock was being read */ missed: AtomicU64, drain: AtomicBool, level: [AtomicU32; 2], volume: AtomicU32 }
 
 pub struct Player { shared: Arc<Shared>, stream: Option<cpal::Stream>, start: f64, began: Instant, playing: bool, rate: f64, last: f64, tried: bool }
 
@@ -21,7 +21,7 @@ impl Player {
     pub fn new(project: Arc<Project>) -> Self {
         let shared = Arc::new(Shared {
             queue: ArrayQueue::new(AHEAD + BLOCK), work: Mutex::new(Work { project, next: 0, playing: false, run: 0, closed: false, forget: false }), wake: Condvar::new(),
-            heard: Mutex::new(Heard { count: 0, at: Instant::now(), delay: 0.0, since: 0 }), drain: AtomicBool::new(false), level: Default::default(), volume: AtomicU32::new(1f32.to_bits()),
+            heard: Mutex::new(Heard { count: 0, at: Instant::now(), delay: 0.0, since: 0 }), missed: AtomicU64::new(0), drain: AtomicBool::new(false), level: Default::default(), volume: AtomicU32::new(1f32.to_bits()),
         });
         let s = shared.clone();
         let _ = std::thread::Builder::new().name("sound".into()).spawn(move || mix(&s));
@@ -45,13 +45,13 @@ impl Player {
             let t = info.timestamp();
             if let Some(mut h) = s.heard.try_lock() {
                 h.delay = t.playback.duration_since(t.callback).as_secs_f64().min(0.5);
-                h.since += n;
+                h.since += n + s.missed.swap(0, Relaxed);
                 h.count += h.since;
                 // The time of what starts to sound now
                 h.count -= n;
                 h.since = n;
                 h.at = Instant::now();
-            }
+            } else { s.missed.fetch_add(n, Relaxed); }
         }, |_| (), None);
         self.stream = made.ok();
     }
@@ -63,7 +63,7 @@ impl Player {
         if rate == 1.0 { self.open(); }
         (self.start, self.last, self.rate, self.began, self.playing) = (from, from, rate, Instant::now(), true);
         if rate == 1.0 && self.stream.is_some() {
-            { let mut h = self.shared.heard.lock(); h.count = 0; h.since = 0; h.at = Instant::now(); }
+            { let mut h = self.shared.heard.lock(); h.count = 0; h.since = 0; self.shared.missed.store(0, Relaxed); h.at = Instant::now(); }
             let mut w = self.shared.work.lock();
             w.next = (from * RATE as f64).round() as i64;
             w.playing = true;

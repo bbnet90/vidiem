@@ -531,3 +531,13 @@ about {0} left	yaklaşık {0} kaldı
 {0} files are missing. Choose them again in the media panel.	{0} dosya eksik. Medya panelinden yeniden seç.
 {0} seconds of silence were cut out. Ctrl+Z brings them back.	{0} saniye sessizlik kesildi. Ctrl+Z ile geri alabilirsin.
 Fill colour	Dolgu rengi
+Cut out people	İnsanı arka plandan ayır
+Cutting out. Finished parts can already be seen.	Arka plan siliniyor. Biten kısımları şimdiden görebilirsin.
+Fills the picture and moves every clip of the main track so that people stay in sight. Useful after changing the format.	Ekranı doldurur ve ana izdeki klipleri insanlar kadrajda kalacak şekilde kaydırır. Biçimi değiştirdikten sonra işe yarar.
+Fills the picture and moves it so that people stay in sight	Ekranı doldurur ve görüntüyü insanlar kadrajda kalacak şekilde kaydırır
+Follow people	Otomatik kadraj
+Looking for people…	İnsanlar aranıyor…
+Own size	Özel boyut
+The files for finding people are not installed.	İnsan bulma dosyaları kurulu değil.
+The picture now follows the people.	Görüntü artık insanları takip ediyor.
+These clips already fill the picture.	Bu klipler ekranı zaten dolduruyor.

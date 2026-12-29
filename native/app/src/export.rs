@@ -11,6 +11,7 @@ pub enum Step { Start(PathBuf), Part(f32), Done(PathBuf, Done), Failed(String) }
 #[derive(Default)]
 pub struct State { pub open: bool, kind: u8, part: Option<(f64, f64)>, busy: Option<(Arc<AtomicBool>, f32, Instant)>, last: Option<(PathBuf, f64, &'static str)> }
 
+impl State { pub fn fresh(&mut self) { self.part = None; self.last = None; } }
 impl App {
     pub fn extras(&self) -> Arc<dyn vidiem_engine::preview::Extras> { self.store.clone() }
     fn options(&self) -> Options {
@@ -33,7 +34,7 @@ impl App {
             let to = if to.extension().is_none() { to.with_extension(ext) } else { to };
             post.say(Say::Export(Step::Start(to.clone())));
             // A file has to be looked through before its shaking can be taken away
-            while !store.need(&p, 0.0, || {}) && !stop.load(Relaxed) { std::thread::sleep(std::time::Duration::from_millis(50)); }
+            while !o.sound_only && !store.need(&p, 0.0, || {}) && !stop.load(Relaxed) { std::thread::sleep(std::time::Duration::from_millis(200)); }
             let k = post.clone();
             let r = export(&d, &q, p, o, &to, extras, stop.clone(), move |v| k.say(Say::Export(Step::Part(v))));
             post.say(Say::Export(match r { Ok(d) => Step::Done(to, d), Err(_) if stop.load(Relaxed) => Step::Failed(String::new()), Err(e) => Step::Failed(format!("{e:#}")) }));

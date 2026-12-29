@@ -45,7 +45,7 @@ pub fn frame_time(c: &Clip, s: &Source, time: f64) -> f64 {
     c.source_time(time).clamp(0.0, (s.duration - 0.5 / s.fps.max(10.0)).max(0.0))
 }
 
-struct Drawn { style: TextStyle, shape: Option<Shape>, moment: Moment, size: (u32, u32), sharp: f32, picture: Arc<Raster>, used: u64 }
+struct Drawn { style: TextStyle, words: Vec<Word>, shape: Option<Shape>, moment: Moment, size: (u32, u32), sharp: f32, picture: Arc<Raster>, used: u64 }
 #[derive(Default)]
 pub struct Scene { drawn: HashMap<Id, Drawn>, count: u64 }
 
@@ -99,10 +99,10 @@ impl Scene {
         let letters = if typed >= 1.0 || c.kind == ClipKind::Shape { usize::MAX } else { (typed * style.content.chars().filter(|c| *c != '\n').count() as f64) as usize };
         let said = if style.highlight.is_some() { c.words.iter().filter(|x| x.at <= into).count() } else { 0 };
         let moment = Moment { letters, said };
-        if let Some(d) = self.drawn.get_mut(&c.id) && d.moment == moment && d.size == (w, h) && d.sharp == sharp && d.shape == c.shape && d.style == style { d.used = self.count; return Some(d.picture.clone()); }
+        if let Some(d) = self.drawn.get_mut(&c.id) && d.moment == moment && d.size == (w, h) && d.sharp == sharp && d.shape == c.shape && d.style == style && d.words == c.words { d.used = self.count; return Some(d.picture.clone()); }
         let r = if c.kind == ClipKind::Shape { shape(c.shape.as_ref()?, h as f32, sharp) } else { title(&style, &c.words, w as f32, h as f32, sharp, moment) };
         let picture = Arc::new(r);
-        self.drawn.insert(c.id.clone(), Drawn { style, shape: c.shape.clone(), moment, size: (w, h), sharp, picture: picture.clone(), used: self.count });
+        self.drawn.insert(c.id.clone(), Drawn { style, words: c.words.clone(), shape: c.shape.clone(), moment, size: (w, h), sharp, picture: picture.clone(), used: self.count });
         Some(picture)
     }
 }

@@ -146,10 +146,11 @@ impl Project {
         if !main.is_empty() {
             let i = self.tracks.iter().position(|t| t.kind == TrackKind::Main).unwrap_or(0);
             if self.magnet { let at = main[0].start; insert_at_cut(&mut self.tracks[i], main, at); }
-            else if main.iter().all(|c| free(&self.tracks[i].clips, c.start, c.duration)) { self.tracks[i].clips.extend(main); sort(&mut self.tracks[i]); }
+            else if { main.sort_by(|a, b| a.start.total_cmp(&b.start)); main.windows(2).all(|w| w[0].end() <= w[1].start + EPS) && main.iter().all(|c| free(&self.tracks[i].clips, c.start, c.duration)) } { self.tracks[i].clips.extend(main); sort(&mut self.tracks[i]); }
             else { self.tracks = before; return false; }
         }
         self.drop_empty();
+        for t in 0..self.tracks.len() { self.limit_transitions(t); }
         if self.tracks == before { return false; }
         self.touch()
     }
@@ -243,15 +244,19 @@ impl Project {
 
     /// Takes a stretch of time out of every unlocked track and closes the hole.
     pub fn cut_out(&mut self, from: f64, to: f64) -> bool {
+        if !from.is_finite() || !to.is_finite() { return false; }
         let (from, to) = (round(from.max(0.0)), round(to.min(self.duration())));
         if to - from < MIN_CLIP { return false; }
         self.split(None, from);
         self.split(None, to);
         for t in self.tracks.iter_mut().filter(|t| !t.locked) {
-            t.clips.retain(|c| c.start < from - EPS || c.end() > to + EPS);
+            // What still reaches into it was too close to an edge to be split: less than MIN_CLIP of it goes too
+            t.clips.retain(|c| c.start >= to - EPS || c.end() <= from + EPS);
             let mut end = 0.0;
             for c in &mut t.clips { if c.start >= to - EPS { c.start = round((c.start - (to - from)).max(end)); } end = c.end(); }
+            if t.kind == TrackKind::Main && self.magnet { pack(&mut t.clips); }
         }
+        for t in 0..self.tracks.len() { self.limit_transitions(t); }
         self.markers.retain(|m| m.at < from || m.at >= to);
         for m in &mut self.markers { if m.at >= to { m.at = round(m.at - (to - from)); } }
         self.drop_empty();
@@ -379,6 +384,7 @@ impl Project {
         self.touch()
     }
     pub fn remove_key(&mut self, id: &str, k: KeyProperty, at: f64) -> bool {
+        if self.find(id).is_none_or(|(t, _)| self.tracks[t].locked) { return false; }
         let Some(c) = self.clip_mut(id) else { return false };
         let Some(list) = c.keys.get_mut(&k) else { return false };
         let Some(n) = near_key(list, at) else { return false };
@@ -438,6 +444,9 @@ impl Project {
     /// Holds the picture of this moment still for some seconds, with the rest of the clip behind it. The picture itself is a new source.
     pub fn freeze(&mut self, id: &str, at: f64, picture: Source, seconds: f64) -> Option<Id> {
         let c = self.clip(id)?.clone();
+        if !at.is_finite() || !seconds.is_finite() || at < c.start - EPS || at > c.end() + EPS { return None; }
+        // Too close to an edge nothing can be split: then it goes to the edge
+        let at = if at - c.start < MIN_CLIP { c.start } else if c.end() - at < MIN_CLIP { c.end() } else { round(at) };
         let mut still = Clip::new(ClipKind::Image, Some(&picture));
         still.duration = round(seconds.max(MIN_CLIP));
         (still.transform, still.fit, still.crop, still.colour) = (c.transform, c.fit, c.crop, c.colour);
@@ -450,10 +459,11 @@ impl Project {
         self.sources.push(picture);
         self.split(Some(&[id.to_string()]), at);
         let track = &mut self.tracks[t];
-        let n = track.clips.iter().position(|x| x.start >= at - MIN_CLIP).unwrap_or(track.clips.len());
+        let n = track.clips.iter().position(|x| x.start >= at - EPS).unwrap_or(track.clips.len());
         still.start = round(at);
         for x in &mut track.clips[n..] { x.start = round(x.start + still.duration); }
         track.clips.insert(n, still);
+        self.limit_transitions(t);
         self.touch();
         Some(made)
     }
@@ -670,6 +680,44 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod edges {
+    use super::*;
+    fn project(list: &[(f64, f64)]) -> Project {
+        let mut p = Project::new("x", 1920, 1080, 30.0);
+let s: Source = serde_json::from_str(r#"{"id":"s","name":"s","path":"s","kind":"video","duration":100,"width":1920,"height":1080,"fps":30,"hasAudio":true,"size":0}"#).unwrap();
+        p.sources.push(s.clone());
+        let t = p.tracks.iter().position(|t| t.kind == TrackKind::Main).unwrap();
+        for (a, b) in list { let mut c = Clip::new(ClipKind::Video, Some(&s)); (c.start, c.duration) = (*a, b - a); p.tracks[t].clips.push(c); }
+        p
+    }
+    fn times(p: &Project) -> Vec<(f64, f64)> { p.tracks.iter().filter(|t| t.kind == TrackKind::Main).flat_map(|t| &t.clips).map(|c| (c.start, c.end())).collect() }
+    #[test]
+    fn cut_out_near_an_edge() {
+        let mut p = project(&[(0.0, 5.0), (5.0, 8.0)]);
+        assert!(p.cut_out(MIN_CLIP * 0.5, 4.0));
+        let l = times(&p);
+        assert!(l.len() == 2 && l[0].0 == 0.0 && (l[1].1 - 4.0).abs() <= MIN_CLIP, "{l:?}");
+        let before = p.clone();
+        assert!(!p.cut_out(f64::NAN, 2.0) && !p.cut_out(0.0, f64::NAN));
+        assert_eq!(times(&p), times(&before));
+    }
+    #[test]
+    fn freeze_near_an_edge_leaves_no_gap_and_no_overlap() {
+        for at in [0.0, 0.03, 2.5, 4.97, 5.0] {
+            let mut p = project(&[(0.0, 5.0), (5.0, 8.0)]);
+            let id = p.clips().next().unwrap().id.clone();
+            let mut s = p.sources[0].clone();
+            (s.id, s.kind) = ("still".into(), SourceKind::Image);
+            assert!(p.freeze(&id, at, s, 2.0).is_some());
+            let l = times(&p);
+            assert_eq!(l[0].0, 0.0, "{at} {l:?}");
+            for w in l.windows(2) { assert!((w[0].1 - w[1].0).abs() < 1e-6, "{at} {l:?}"); }
+            assert!((l.last().unwrap().1 - 10.0).abs() < 1e-6, "{at} {l:?}");
         }
     }
 }

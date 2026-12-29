@@ -31,7 +31,8 @@ impl Dispatch<WlDataDevice, ()> for Fall {
         use wl_data_device::Event::*;
         match e {
             Enter { serial, x, y, id: Some(o), .. } => {
-                if !f.offers.iter().any(|(i, files)| *i == o.id() && *files) { return; }
+                if !f.offers.iter().any(|(i, files)| *i == o.id() && *files) { f.offers.retain(|(i, _)| *i != o.id()); o.destroy(); return; }
+                if let Some((old, _)) = f.now.take() { f.offers.retain(|(i, _)| *i != old.id()); old.destroy(); }
                 o.accept(serial, Some(LIST.into()));
                 o.set_actions(DndAction::Copy, DndAction::Copy);
                 let p = pos2(x as f32, y as f32);
@@ -56,7 +57,7 @@ impl Dispatch<WlDataDevice, ()> for Fall {
                         let _ = c.flush();
                         post.say(Say::Fell(paths(&String::from_utf8_lossy(&s)), p));
                     });
-                }
+                } else { o.destroy(); }
             },
             Selection { id } => { let keep = f.now.as_ref().map(|n| n.0.id()); f.offers.retain(|(i, _)| Some(i) == keep.as_ref()); if let Some(o) = id { o.destroy(); } }
             _ => {}
