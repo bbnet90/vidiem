@@ -15,25 +15,26 @@ pub fn finish() { let t = Instant::now(); while RUNNING.load(Relaxed) > 0 && t.e
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Want { time: f64, /** Seconds of the file per real second; 0 while standing, below 0 backwards */ speed: f64, number: u64 }
-struct State { want: Want, frames: VecDeque<Arc<Frame>>, /** Shown while the right one is not there yet */ near: Option<Arc<Frame>>, closed: bool, failed: Option<String>, fps: f64 }
-struct Shared { state: Mutex<State>, wake: Condvar, ready: Box<dyn Fn() + Send + Sync> }
+struct State { want: Want, frames: VecDeque<Arc<Frame>>, /** Shown while the right one is not there yet */ near: Option<Arc<Frame>>, closed: bool, failed: Option<String>, fps: f64, /** Grows whenever something new has come */ came: u64 }
+struct Shared { state: Mutex<State>, wake: Condvar, come: Condvar, ready: Box<dyn Fn() + Send + Sync> }
 
-pub struct Reader { shared: Arc<Shared>, pub used: Instant }
+pub struct Reader { shared: Arc<Shared>, seen: u64, pub used: Instant }
 
 impl Reader {
     /// `ready` is called from the thread when a wanted picture has come.
     pub fn new(path: String, ready: Box<dyn Fn() + Send + Sync>) -> Self {
-        let shared = Arc::new(Shared { state: Mutex::new(State { want: Want { time: 0.0, speed: 0.0, number: 0 }, frames: VecDeque::new(), near: None, closed: false, failed: None, fps: 30.0 }), wake: Condvar::new(), ready });
+        let shared = Arc::new(Shared { state: Mutex::new(State { want: Want { time: 0.0, speed: 0.0, number: 0 }, frames: VecDeque::new(), near: None, closed: false, failed: None, fps: 30.0, came: 0 }), wake: Condvar::new(), come: Condvar::new(), ready });
         let s = shared.clone();
         RUNNING.fetch_add(1, Relaxed);
-        let made = std::thread::Builder::new().name("reader".into()).spawn(move || { if let Err(e) = work(&s, &path) { s.state.lock().failed = Some(e.to_string()); } (s.ready)(); RUNNING.fetch_sub(1, Relaxed); });
+        let made = std::thread::Builder::new().name("reader".into()).spawn(move || { if let Err(e) = work(&s, &path) { let mut l = s.state.lock(); l.failed = Some(e.to_string()); l.came += 1; } s.come.notify_all(); (s.ready)(); RUNNING.fetch_sub(1, Relaxed); });
         if made.is_err() { RUNNING.fetch_sub(1, Relaxed); }
-        Self { shared, used: Instant::now() }
+        Self { shared, seen: 0, used: Instant::now() }
     }
     /// The best picture for this second of the file that is there now, and whether it is the right one.
     pub fn at(&mut self, time: f64, speed: f64) -> (Option<Arc<Frame>>, bool) {
         self.used = Instant::now();
         let mut s = self.shared.state.lock();
+        self.seen = s.came;
         if s.want.time != time || s.want.speed != speed {
             s.want = Want { time, speed, number: s.want.number + 1 };
             self.shared.wake.notify_one();
@@ -48,6 +49,8 @@ impl Reader {
             }
         }
     }
+    /// Sleeps until something new has come, or for this long
+    pub fn wait(&self, most: std::time::Duration) { let mut s = self.shared.state.lock(); if s.came == self.seen { self.shared.come.wait_for(&mut s, most); } }
     pub fn failed(&self) -> Option<String> { self.shared.state.lock().failed.clone() }
 }
 impl Drop for Reader { fn drop(&mut self) { self.shared.state.lock().closed = true; self.shared.wake.notify_one(); } }
@@ -134,6 +137,8 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
                 for f in list { put(&mut s.frames, Arc::new(f)); }
             }
         }
+        shared.state.lock().came += 1;
+        shared.come.notify_all();
         (shared.ready)();
     })();
     USED.fetch_sub(kept, Relaxed);

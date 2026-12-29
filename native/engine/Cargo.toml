@@ -11,6 +11,8 @@ cosmic-text = { version = "0.19", default-features = false, features = ["std", "
 tiny-skia = "0.12"
 wgpu = { version = "30", default-features = false, features = ["vulkan", "gles", "wgsl"] }
 bytemuck = { version = "1", features = ["derive"] }
+cpal = "0.18"
+crossbeam-queue = "0.3"
 parking_lot.workspace = true
 crossbeam-channel.workspace = true
 
