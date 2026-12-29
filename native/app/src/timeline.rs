@@ -23,8 +23,8 @@ pub enum Drag {
     Bridge { id: Id },
     Box { from: Pos2, before: Vec<Id> },
 }
-pub struct View { pub zoom: f32, pub x: f32, pub y: f32, pub snap: bool, pub zoom_by: f32, pub fit: bool, pub drag: Option<Drag>, line: Option<f64>, follow: bool, /** What is carried from the panel: source */ pub drop: Option<Id>, menu: Option<f64> }
-impl Default for View { fn default() -> Self { Self { zoom: 60.0, x: 0.0, y: 0.0, snap: true, zoom_by: 1.0, fit: true, drag: None, line: None, follow: false, drop: None, menu: None } } }
+pub struct View { pub fall: Option<(Option<Vec<std::path::PathBuf>>, Pos2)>, pub zoom: f32, pub x: f32, pub y: f32, pub snap: bool, pub zoom_by: f32, pub fit: bool, pub drag: Option<Drag>, pub line: Option<f64>, follow: bool, /** What is carried from the panel: source */ pub drop: Option<Id>, menu: Option<f64> }
+impl Default for View { fn default() -> Self { Self { fall: None, zoom: 60.0, x: 0.0, y: 0.0, snap: true, zoom_by: 1.0, fit: true, drag: None, line: None, follow: false, drop: None, menu: None } } }
 
 fn height(k: TrackKind) -> f32 { match k { TrackKind::Main => 66.0, TrackKind::Overlay => 48.0, TrackKind::Text => 30.0, TrackKind::Audio => 46.0 } }
 struct Row { track: usize, y: f32, h: f32 }
@@ -89,7 +89,7 @@ impl App {
     }
     fn wheel(&mut self, ui: &mut Ui, body: Rect, tall: f32) {
         let d = self.p.duration() as f32;
-        if self.view.fit { self.view.fit = false; self.view.x = 0.0; if d > 0.0 { self.view.zoom = ((body.width() - 60.0) / d).clamp(0.5, 200.0); } }
+        if self.view.fit { self.view.fit = false; self.view.x = 0.0; if d > 0.0 { self.view.zoom = ((body.width() - 60.0) / d).clamp(0.02, 200.0); } }
         let mut anchor = body.width() * 0.5;
         let mut by = std::mem::replace(&mut self.view.zoom_by, 1.0);
         let line = self.time() as f32 * self.view.zoom - self.view.x;
@@ -103,7 +103,7 @@ impl App {
         }
         if by != 1.0 {
             let at = (self.view.x + anchor) / self.view.zoom;
-            self.view.zoom = (self.view.zoom * by).clamp(0.5, 1200.0);
+            self.view.zoom = (self.view.zoom * by).clamp(0.02, 1200.0);
             self.view.x = at * self.view.zoom - anchor;
         }
         self.view.x = self.view.x.clamp(0.0, (d * self.view.zoom - body.width() * 0.4).max(0.0));
@@ -124,6 +124,21 @@ impl App {
 
     fn mouse(&mut self, ui: &mut Ui, body: Rect, rows: &[Row]) {
         let a = ui.interact(body, ui.id().with("tracks"), Sense::click_and_drag());
+        // Files from another window
+        if let Some((_, p)) = self.view.fall.as_ref().filter(|f| body.contains(f.1)) {
+            let p = *p;
+            let points = self.p.snap_points(&[], None);
+            let at = self.t(body, p.x).max(0.0);
+            let at = self.snapped(at, &points);
+            self.view.line = Some(at);
+            if let Some((Some(files), _)) = &mut self.view.fall {
+                let files = std::mem::take(files);
+                let track = rows.iter().find(|r| { let y = body.top() + r.y - self.view.y; (y..y + r.h).contains(&p.y) }).map(|r| self.p.tracks[r.track].id.clone());
+                (self.view.fall, self.view.line) = (None, None);
+                self.import(files, Some((at, track)));
+            }
+            return;
+        }
         let Some(p) = ui.input(|i| i.pointer.latest_pos()) else { return };
         let (shift, ctrl, alt, middle) = ui.input(|i| (i.modifiers.shift, i.modifiers.command, i.modifiers.alt, i.pointer.middle_down()));
         if middle && a.contains_pointer() { let d = ui.input(|i| i.pointer.delta()); self.view.x -= d.x; self.view.y -= d.y; ui.ctx().set_cursor_icon(CursorIcon::Grabbing); return; }
@@ -404,6 +419,8 @@ impl App {
         }
     }
     fn bridge(&self, on: &Painter, r: Rect, tr: &Transition) {
+        // From far away there is no room for it
+        if r.width() < 24.0 { return; }
         let w = (tr.duration as f32 * self.view.zoom).max(14.0);
         let q = Rect::from_center_size(pos2(r.left(), r.center().y), vec2(w, 22.0));
         on.rect(q, 5.0, Color32::from_rgb(0xec, 0xec, 0xf0).gamma_multiply(0.85), Stroke::new(1.0, INK), StrokeKind::Inside);

@@ -3524,12 +3524,14 @@ dependencies = [
  "egui-wgpu",
  "image",
  "parking_lot",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
  "ureq",
  "vidiem-core",
  "vidiem-engine",
+ "wayland-client",
  "wgpu",
 ]
 

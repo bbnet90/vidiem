@@ -11,7 +11,7 @@ use vidiem_engine::compositor::{Item, Layer};
 
 pub enum Hold { Move { from: Pos2, x: f64, y: f64 }, Scale { far: f32, scale: f64 }, Turn { from: f32, rotation: f64 }, AreaMove { from: Vec2, x: f32, y: f32 }, AreaSize, AreaTurn }
 #[derive(Default)]
-pub struct State { pub areas: bool, hold: Option<Hold>, guides: (bool, bool), size: (u32, u32), pub ms: f32, frames: u32, since: Option<Instant>, pub shown_fps: f32, pub picker: bool }
+pub struct State { pub areas: bool, hold: Option<Hold>, guides: (bool, bool), size: (u32, u32), pub ms: f32, pub whole: Vec<f32>, pub late: u32, frames: u32, since: Option<Instant>, pub shown_fps: f32, pub picker: bool }
 
 fn corners(m: &[f64; 6], r: Rect, k: f32) -> [Pos2; 4] {
     let at = |u: f64, v: f64| pos2(r.left() + (m[4] + m[0] * u + m[2] * v) as f32 * k, r.top() + (m[5] + m[1] * u + m[3] * v) as f32 * k);
@@ -43,7 +43,8 @@ impl App {
                 for c in std::sync::Arc::make_mut(&mut p).tracks.iter_mut().flat_map(|t| &mut t.clips) { if hidden(c) { c.anim_in = None; c.anim_out = None; } }
             }
         }
-        let (target, _) = self.preview.draw(&p, time, rate, w, h);
+        let (target, exact) = self.preview.draw(&p, time, rate, w, h);
+        if !exact && rate != 0.0 { self.stage.late += 1; }
         {
             let mut re = self.state.renderer.write();
             match &mut self.shown {

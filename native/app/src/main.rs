@@ -1,4 +1,4 @@
-mod app; mod bin; mod captions; mod export; mod extras; mod files; mod home; mod icons; mod inspector; mod jobs; mod record; mod stage; mod theme; mod timeline; mod tr;
+mod app; mod bin; mod captions; mod export; mod extras; mod fall; mod files; mod home; mod icons; mod inspector; mod jobs; mod record; mod stage; mod theme; mod timeline; mod tr;
 #[cfg(feature = "driver")] mod driver;
 use std::sync::Arc;
 

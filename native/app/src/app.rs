@@ -28,6 +28,8 @@ pub enum Say {
     Volume(Id, f64),
     Clips(Id, Vec<(f64, f64)>),
     Beats(Id, Result<Vec<f64>, ()>),
+    Over(Option<Pos2>),
+    Fell(Vec<PathBuf>, Pos2),
     Done(String),
     Bad(String),
 }
@@ -83,6 +85,7 @@ impl App {
         let p = Arc::new(Project::new(t("New project"), 1920, 1080, 30.0));
         let wake = { let c = ctx.clone(); Arc::new(move || c.request_repaint()) };
         let store = Arc::new(crate::extras::Store::default());
+        crate::fall::listen(cc, Post { to: to.clone(), ctx: ctx.clone() });
         let mut a = Self {
             history: History::new((*p).clone()), player: Player::new(p.clone()), preview: Preview::new(&state.device, &state.queue, wake, store.clone()), saved: p.changed, p, open: false, sel: vec![],
             state, shown: None, thumbs: Thumbs::new(&ctx), waves: Waves::default(), post: Post { to, ctx }, from, settings, view: View::default(), tab: Tab::Media, side: Side::Picture, toasts: vec![], clipboard: vec![],
@@ -225,7 +228,8 @@ impl App {
                 (p.width, p.height) = (even(s.width), even(s.height));
                 if s.fps > 45.0 { p.fps = s.fps.round().min(60.0); } else if s.fps > 1.0 { p.fps = (s.fps * 1000.0).round() / 1000.0; }
             }
-            p.add_clip(c, track, at)
+            // A sound let go over the videos goes to the sounds
+            p.add_clip(c.clone(), track, at) || p.add_clip(c, None, at)
         });
         self.sel = vec![id];
     }
@@ -316,6 +320,8 @@ impl App {
                 Say::Volume(id, v) => { self.edit(None, |p| p.update(&[id], |c| { c.keys.remove(&KeyProperty::Volume); c.volume = round(v); })); }
                 Say::Clips(id, list) => self.cut_silence(&id, &list),
                 Say::Beats(id, b) => match b { Ok(list) => { let n = list.len(); self.edit(None, |p| { let Some(c) = p.clip(&id) else { return }; let (a, b) = (c.start, c.end()); p.markers.retain(|m| m.at < a || m.at > b); p.markers.extend(list.iter().map(|at| Marker { at: round(*at), name: String::new() })); p.markers.sort_by(|a, b| a.at.total_cmp(&b.at)); p.changed = now_ms(); }); self.toast(tf("{0} beats marked. Clips snap to them.", n), false); } Err(()) => self.toast(t("No clear beat was found."), true) },
+                Say::Over(p) => { self.view.line = None; self.view.fall = p.map(|p| (None, p)); }
+                Say::Fell(f, p) => self.view.fall = (!f.is_empty()).then_some((Some(f), p)),
                 Say::Done(s) => self.toast(s, false),
                 Say::Bad(s) => self.toast(s, true),
             }
@@ -461,6 +467,7 @@ fn read_files(post: &Post, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let begin = Instant::now();
         self.hear();
         #[cfg(feature = "driver")] self.drive(&ctx);
         self.thumbs.poll(&ctx);
@@ -484,9 +491,13 @@ impl eframe::App for App {
             self.help_window(&ctx);
             if self.p.changed != self.saved { if self.touched.elapsed() > Duration::from_millis(1200) && !self.player.playing() { self.save_now(); } else { ctx.request_repaint_after(Duration::from_millis(1300)); } }
         } else { CentralPanel::default().frame(Frame::NONE.fill(BACK)).show(ui, |ui| self.home(ui)); }
+        // Files that were let go somewhere else than over the timeline
+        if let Some((Some(f), _)) = &mut self.view.fall { let f = std::mem::take(f); self.view.fall = None; if !self.open { self.fresh(1920, 1080); } self.import(f, None); }
         self.show_toasts(&ctx);
+        self.stage.whole.push(begin.elapsed().as_secs_f32() * 1000.0);
+        if self.stage.whole.len() > 2000 { self.stage.whole.drain(..1000); }
     }
-    fn on_exit(&mut self) { self.save_now(); self.player.stop(); self.preview.forget(); vidiem_engine::reader::finish(); }
+    fn on_exit(&mut self) { self.save_now(); self.player.stop(); self.preview.forget(); vidiem_engine::reader::finish(); std::process::exit(0); }
 }
 impl App {
     fn show_toasts(&mut self, ctx: &Context) {
