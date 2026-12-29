@@ -1,38 +1,38 @@
 # ViDiem
 
 A video editor for Linux that works on your own computer. No account, no upload, no server.
-Version 0.1.0 is a first prototype.
+Version 0.2.0 is written in Rust and draws everything on the graphics card. It is still a test version.
 
 ## What it does
 
-- **Timeline:** a main track that closes its gaps, tracks above it for pictures and text, tracks below it for sound. Split, trim, snap, copy, undo.
-- **Picture:** move, size, turn, crop, mix, animate with keys; colours, filters, green screen, 12 transitions. An *area* changes the colours of only one part of the picture, or works as a mask.
+- **Timeline:** a main track that closes its gaps, tracks above it for pictures and text, tracks below it for sound. Split, trim, snap, group, markers, undo.
+- **Picture:** move, size, turn, crop, mix, animate with keys; colours, curves, single colours, LUT files (.cube), filters, effects, green screen, transitions. An *area* changes only one part of the picture, or works as a mask.
+- **Movement:** speed curves, backwards, freeze, hold a shaking video still, let a text or an area follow a thing in the video.
+- **People:** cut them out of the background, or keep them in sight when a wide video becomes a tall one. This runs on your computer.
 - **Text and captions:** titles, SRT files, and captions made from the speech through [OpenRouter](https://openrouter.ai) with your own key. Only the sound is sent, and only when you ask for it.
-- **Sound:** fades, noise removal, music that gets quieter under speech, even loudness, voice recording. A faster clip keeps its pitch.
-- **Export:** MP4 (H.264 and AAC) up to 4K, only the sound (M4A), a part, or one picture (PNG).
+- **Sound:** fades, crossfades, tone, voice effects, noise removal, music that gets quieter under speech, even loudness, beats, voice recording. A faster clip keeps its pitch.
+- **Export:** MP4 (H.264 or HEVC, AAC) up to 4K, only the sound, a part, or one picture.
 - English and Turkish.
 
-Your videos are never changed or copied into the project. Heavy videos get a small working copy in `~/.cache/vidiem`; the export always reads the original.
+Your videos are never changed or copied into the project.
 
 ## Install
 
-It needs Node.js to build, and WebKitGTK 6.0, libadwaita and PyGObject to run. The installer names what is missing.
+It needs Rust to build, the FFmpeg 9 and ALSA libraries of your system, and a graphics card with Vulkan.
 
 ```sh
-npm install
-npm run build
-sh linux/install.sh
+sh native/install.sh
 ```
 
-Then open ViDiem from the app menu, or type `vidiem`. Recording needs `pw-record` (PipeWire). Light copies need `ffmpeg`.
+Then open ViDiem from the app menu, or type `vidiem`. Recording needs `pw-record` (PipeWire). Finding people needs `libonnxruntime.so` (ONNX Runtime) and `modnet.onnx` (MODNet) in `native/ai`; without them the rest works.
 
 ## Not there yet
 
-Speed curves, reverse, markers, stabilising, a background remover for video, following a face, stickers and ready templates, Android.
+Clips inside clips, captions without the internet, animated caption templates, smooth slow motion, taking the voice out of a song, text to speech, screen recording, Android.
 
 ## For developers
 
-`npm test` runs the tests of the editing rules, captions and sound. `python3 tests/window.py tests/flow.js FOLDER` runs a test inside the real window; FOLDER holds the test videos.
-How the parts fit together: [docs/architecture.md](docs/architecture.md).
+`cargo test --release` in `native` runs the tests. `core` holds the rules of editing, `engine` reads, draws, mixes and exports, `app` is the window.
+The first version in TypeScript is in `src` and `linux`: [docs/architecture.md](docs/architecture.md).
 
-MIT licence. It uses [Mediabunny](https://mediabunny.dev) (MPL-2.0), [Lucide](https://lucide.dev) icons (ISC) and the Inter typeface (OFL).
+MIT licence. The window uses egui (MIT/Apache-2.0), [Lucide](https://lucide.dev) icons (ISC) and the Inter typeface (OFL).
