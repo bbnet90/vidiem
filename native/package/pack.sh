@@ -18,7 +18,7 @@ fonts=$(ls -d ${reg}epaint_default_fonts-* | tail -1)/fonts; for f in UFL OFL Ha
 cp $repo/native/package/silero-LICENSE.txt $L/; cp $repo/LICENSE $L/ViDiem-MIT.txt; cp $here/work/LGPL-2 $L/LGPL-2.txt
 cat > $L/README.txt <<T
 ViDiem's own code: MIT licence. The FFmpeg in "lib" was built with x264 and x265, so this download as a whole is under the GNU GPL, version 2 or later.
-Sources used, unchanged: FFmpeg 9.0.3 (ffmpeg.org), x264 0.165.3223 0480cb0 (videolan.org), x265 4.2 (bitbucket.org/multicoreware/x265_git), SVT-AV1 4.3.0 (gitlab.com/AOMediaCodec/SVT-AV1), dav1d 1.6.0 (videolan.org), libva 2.24.1 (github.com/intel/libva), LAME 3.100 (lame.sourceforge.net).
+Sources used, unchanged: FFmpeg 9.0.3 (ffmpeg.org), x264 0.165.3223 0480cb0 (videolan.org), x265 4.2 (bitbucket.org/multicoreware/x265_git), SVT-AV1 4.3.0 (gitlab.com/AOMediaCodec/SVT-AV1), dav1d 1.6.0 (videolan.org), libva 2.24.1 (github.com/intel/libva), LAME 3.100 (lame.sourceforge.net), bzip2 1.0.8 (sourceware.org/bzip2). They are next to this download: ViDiem-sources.tar on https://github.com/bbnet90/vidiem/releases
 T
 cat > $v/README.txt <<T
 ViDiem $(grep -m1 '^version' $repo/native/Cargo.toml | cut -d'"' -f2)
