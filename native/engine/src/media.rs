@@ -43,6 +43,46 @@ fn rotation(s: &ff::format::stream::Stream) -> i32 {
 /// Picture and sound both count from here, so that they stay together
 pub fn file_start(i: &ff::format::context::Input) -> f64 { let t = unsafe { (*i.as_ptr()).start_time }; if t == ffi::AV_NOPTS_VALUE { 0.0 } else { t as f64 / 1e6 } }
 
+/// Files in which a longer stretch could not be decoded
+static DAMAGED: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+pub fn is_damaged(path: &str) -> bool { DAMAGED.lock().is_ok_and(|d| d.contains(path)) }
+/// Unreadable packets in a row after which a file is given up. A graphics card is given up much sooner: the processor takes over.
+const GIVE_UP: usize = 3000;
+
+/// Where a file stops, if that is clearly earlier than it says, as after a download that was cut off. Only places in the file are read, no pictures.
+pub fn stops_early(path: &str) -> Option<f64> {
+    let mut i = open(path).ok()?;
+    let (whole, guessed) = unsafe { let c = &*i.as_ptr(); (c.duration as f64 / 1e6, c.duration_estimation_method == ffi::AVDurationEstimationMethod::AVFMT_DURATION_FROM_BITRATE) };
+    // A length that was only guessed from the size proves nothing
+    if whole < 1.0 || guessed { return None; }
+    let start = file_start(&i);
+    let begin = std::time::Instant::now();
+    // The end of the last whole packet after a jump to `t`; `all`: up to the end of the file
+    let mut after = |t: f64, all: bool| -> Option<f64> {
+        if unsafe { ffi::av_seek_frame(i.as_mut_ptr(), -1, ((t + start) * 1e6) as i64, ffi::AVSEEK_FLAG_BACKWARD as i32) } < 0 { return None; }
+        let mut end: Option<f64> = None;
+        let mut p = ff::Packet::empty();
+        for n in 0.. {
+            if p.read(&mut i).is_err() || begin.elapsed().as_secs() >= 5 { break; }
+            if p.is_corrupt() || p.size() == 0 { continue; }
+            let Some(s) = i.stream(p.stream()) else { continue };
+            if !matches!(s.parameters().medium(), ff::media::Type::Video | ff::media::Type::Audio) || s.disposition().contains(ff::format::stream::Disposition::ATTACHED_PIC) { continue; }
+            if let Some(ts) = p.pts().or(p.dts()) { let e = seconds(ts + p.duration().max(0), s.time_base()) - start; end = Some(end.map_or(e, |x| x.max(e))); }
+            if !all && (end.is_some_and(|e| e > t) || n > 2000) { break; }
+        }
+        end
+    };
+    let enough = whole - (whole * 0.02).clamp(0.5, 5.0);
+    let mut best = after((whole - 2.0).max(0.0), true).unwrap_or(0.0);
+    if best >= enough { return None; }
+    // Halving finds the last place that can still be read
+    let (mut a, mut b) = (best.max(0.0), whole);
+    while b - a > 1.0 { let m = (a + b) / 2.0; match after(m, false) { Some(e) if e > m => { a = m; best = best.max(e); } _ => b = m } }
+    best = after(a, true).map_or(best, |e| e.max(best));
+    // A slow disk is no proof
+    (best < enough && begin.elapsed().as_secs() < 5).then_some(best.max(0.0))
+}
+
 /// Looks into a file and says what it is.
 pub fn probe(path: &Path) -> Result<Source> {
     init();
@@ -220,21 +260,23 @@ impl Video {
         if ts == ffi::AV_NOPTS_VALUE { self.last.map_or(0.0, |l| l + 1.0 / self.fps) } else { seconds(ts, self.base) - self.start }
     }
     /// The next picture, still where it was decoded
+    fn patience(&self) -> usize { if self.hard || self.still { 30 } else { GIVE_UP } }
     fn pull(&mut self) -> Result<Option<(f64, ff::frame::Video)>> {
         if self.ended { return Ok(None); }
         if let Some(f) = self.ahead.take() { return Ok(Some((self.time(&f), f))); }
         let mut f = ff::frame::Video::empty();
         let mut broken = 0;
         loop {
+            if broken > 30 && !self.hard && !self.still && let Ok(mut d) = DAMAGED.lock() && !d.contains(&self.path) { d.insert(self.path.clone()); }
             match self.decoder.receive_frame(&mut f) {
                 Ok(()) => { let t = self.time(&f); return Ok(Some((t, f))); }
                 Err(ff::Error::Eof) => { self.ended = true; return Ok(None); }
                 Err(ff::Error::Other { errno }) if errno == ff::error::EAGAIN => {}
-                Err(e) => { broken += 1; if broken > 30 { return Err(e.into()); } }
+                Err(e) => { broken += 1; if broken > self.patience() { return Err(e.into()); } }
             }
             let mut p = ff::Packet::empty();
             match p.read(&mut self.input) {
-                Ok(()) => if p.stream() == self.stream && let Err(e) = self.decoder.send_packet(&p) && !matches!(e, ff::Error::Other { errno } if errno == ff::error::EAGAIN) { broken += 1; if broken > 30 { return Err(e.into()); } },
+                Ok(()) => if p.stream() == self.stream && let Err(e) = self.decoder.send_packet(&p) && !matches!(e, ff::Error::Other { errno } if errno == ff::error::EAGAIN) { broken += 1; if broken > self.patience() { return Err(e.into()); } },
                 Err(_) => { let _ = self.decoder.send_eof(); }
             }
         }
@@ -298,11 +340,12 @@ impl Video {
                     until = Some(f64::INFINITY);
                     break;
                 }
-                Err(e) if self.hard && best.is_none() => {
+                Err(e) if self.hard => {
                     // The card gave up on this file: the processor does it instead
                     let soft = Self::open_with(&self.path, false).map_err(|_| e)?;
                     *self = soft;
                     self.seek(t)?;
+                    best = None;
                 }
                 Err(e) => return Err(e),
             }
@@ -322,7 +365,16 @@ impl Video {
     }
     /// The picture after the last one
     pub fn next(&mut self) -> Result<Option<Frame>> {
-        let Some((time, f)) = self.pull()? else { return Ok(None) };
+        let (time, f) = match self.pull() {
+            Ok(Some(p)) => p,
+            Ok(None) => return Ok(None),
+            Err(_) if self.hard => {
+                let t = self.last.map_or(0.0, |l| l + 1.0 / self.fps);
+                *self = Self::open_with(&self.path, false)?;
+                return self.at(t, |_| true);
+            }
+            Err(e) => return Err(e),
+        };
         self.keep(&f, time);
         self.finish(f, time).map(Some)
     }
@@ -464,6 +516,40 @@ impl Frame {
 #[cfg(test)]
 mod harm {
     use super::*;
+    #[test] fn a_damaged_stretch_does_not_end_the_file() {
+        let f = std::env::temp_dir().join(format!("vidiem-mid-{}.mp4", std::process::id()));
+        // Every picture stands alone, so the damage stays where it is
+        if !std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=8:s=320x240:r=25", "-c:v", "libopenh264", "-g", "5"]).arg(&f).status().is_ok_and(|s| s.success()) { return; }
+        let mut b = std::fs::read(&f).unwrap();
+        let n = b.len();
+        for x in &mut b[n * 2 / 5..n * 3 / 5] { *x = 0xff; }
+        std::fs::write(&f, b).unwrap();
+        let p = f.to_str().unwrap();
+        for hard in [false, true] {
+            let mut v = Video::open_with(p, hard).unwrap();
+            for i in 0..200 { assert!(v.at(i as f64 / 25.0, |_| true).unwrap().is_some(), "picture {i}, card {hard}"); }
+            let last = v.at(7.9, |_| true).unwrap().unwrap().time;
+            assert!(last > 7.0, "the end is still there: {last}");
+        }
+        assert!(is_damaged(p));
+        std::fs::remove_file(f).unwrap();
+    }
+    #[test] fn a_file_that_was_cut_off_is_noticed() {
+        let d = std::env::temp_dir().join(format!("vidiem-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let make = |name: &str, more: &[&str]| { let f = d.join(name); std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=8:s=320x240:r=25", "-f", "lavfi", "-i", "sine=d=8"]).args(more).arg(&f).status().is_ok_and(|s| s.success()).then_some(f) };
+        for (name, more) in [("a.mp4", &["-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart"][..]), ("b.mkv", &["-c:v", "mpeg4", "-c:a", "aac"]), ("c.avi", &["-c:v", "mpeg4", "-c:a", "mp3"]), ("d.wav", &["-map", "1"]), ("e.flac", &["-map", "1"]), ("f.mp3", &["-map", "1"]), ("g.mp4", &["-map", "0", "-c:v", "mpeg4"])] {
+            let Some(f) = make(name, more) else { continue };
+            let p = f.to_str().unwrap();
+            assert_eq!(stops_early(p), None, "{name} is whole");
+            let all = std::fs::metadata(&f).unwrap().len();
+            std::fs::OpenOptions::new().write(true).open(&f).unwrap().set_len(all / 2).unwrap();
+            let got = stops_early(p);
+            eprintln!("{name}: stops at {got:?}, says {:?}", probe(&f).map(|s| s.duration).ok());
+            if ["a.mp4", "b.mkv"].contains(&name) { assert!(got.is_some_and(|t| (2.0..6.0).contains(&t)), "{name}: {got:?}"); }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
     #[test]
     fn photos_can_be_read_again_and_again() {
         for kind in ["jpg", "png", "bmp", "tiff", "webp"] {

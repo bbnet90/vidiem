@@ -67,7 +67,7 @@ impl SoundFile {
                 Ok(()) => break,
                 Err(ff::Error::Eof) => { self.ended = true; return false; }
                 Err(ff::Error::Other { errno }) if errno == ff::error::EAGAIN => {}
-                Err(_) => { broken += 1; if broken > 200 { self.ended = true; return false; } }
+                Err(_) => { broken += 1; if broken > 3000 { self.ended = true; return false; } }
             }
             let mut p = ff::Packet::empty();
             match p.read(&mut self.input) {

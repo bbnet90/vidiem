@@ -226,6 +226,22 @@ impl Drop for Part { fn drop(&mut self) { if !self.done { let _ = std::fs::remov
 
 pub struct Done { pub encoder: &'static str, pub seconds: f64 }
 
+/// Names of files that end before a clip on the timeline does, or that had a damaged stretch while they were read: there the picture stands still and the sound is silent.
+pub fn cut_short(p: &Project, from: f64, to: f64) -> Vec<String> {
+    let mut known: HashMap<&str, Option<f64>> = HashMap::new();
+    let mut out: Vec<String> = vec![];
+    for t in p.tracks.iter().filter(|t| !t.hidden || !t.muted) {
+        for c in t.clips.iter().filter(|c| !c.off && matches!(c.kind, ClipKind::Video | ClipKind::Audio) && c.start < to && c.end() > from) {
+            let Some(s) = p.source_of(c) else { continue };
+            if crate::media::is_damaged(&s.path) { if !out.contains(&s.name) { out.push(s.name.clone()); } continue; }
+            let Some(stop) = *known.entry(&s.path).or_insert_with(|| crate::media::stops_early(&s.path)) else { continue };
+            let last = c.source_time(c.start.max(from)).max(c.source_time(c.end().min(to) - 1e-3));
+            if last > stop + 0.2 && !out.contains(&s.name) { out.push(s.name.clone()); }
+        }
+    }
+    out
+}
+
 /// `progress` gets 0-1; from 0.99 on the file is being finished. Setting `stop` ends it early with an error and leaves no file.
 #[allow(clippy::too_many_arguments)]
 pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Options, to: &Path, extras: Arc<dyn Extras>, stop: Arc<AtomicBool>, progress: impl Fn(f32) + Send) -> Result<Done> {

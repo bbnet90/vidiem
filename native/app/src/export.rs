@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
 use vidiem_engine::export::{Options, *};
 
-pub enum Step { /** Shaking and people are looked for first */ Look, Start(PathBuf), Part(f32), Done(PathBuf, Done), Failed(String) }
+pub enum Step { /** Shaking and people are looked for first */ Look, Start(PathBuf), Part(f32), Done(PathBuf, Done, Vec<String>), Failed(String) }
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Stage { #[default] Choose, Look, Work }
 #[derive(Default)]
-pub struct State { pub open: bool, kind: u8, part: Option<(f64, f64)>, busy: Option<(Arc<AtomicBool>, f32, Instant)>, stage: Stage, last: Option<(PathBuf, f64, &'static str)> }
+pub struct State { pub open: bool, kind: u8, part: Option<(f64, f64)>, busy: Option<(Arc<AtomicBool>, f32, Instant)>, stage: Stage, last: Option<(PathBuf, f64, &'static str)>, /** Files that ended before their clips did */ short: Vec<String> }
 
 /// "1:02.5" or "62.5"
 fn seconds(s: &str) -> Option<f64> { s.trim().replace(',', ".").split(':').try_fold(0.0, |a, x| Some(a * 60.0 + x.trim().parse::<f64>().ok()?)) }
@@ -35,6 +35,7 @@ impl App {
         let (d, q) = (self.state.device.clone(), self.state.queue.clone());
         let ext = ["mp4", "m4a", "mp3", "wav"][self.export.kind.min(3) as usize];
         self.export.last = None;
+        self.export.short.clear();
         let store = self.store.clone();
         self.export.busy = Some((stop.clone(), 0.0, Instant::now()));
         self.export.stage = Stage::Choose;
@@ -48,8 +49,9 @@ impl App {
             if stop.load(Relaxed) { post.say(Say::Export(Step::Failed(String::new()))); return; }
             post.say(Say::Export(Step::Start(to.clone())));
             let k = post.clone();
+            let (whole, a, b) = (p.clone(), o.from, if o.to > o.from { o.to } else { p.duration() });
             let r = export(&d, &q, p, o, &to, extras, stop.clone(), move |v| k.say(Say::Export(Step::Part(v))));
-            post.say(Say::Export(match r { Ok(d) => Step::Done(to, d), Err(_) if stop.load(Relaxed) => Step::Failed(String::new()), Err(e) => Step::Failed(format!("{e:#}")) }));
+            post.say(Say::Export(match r { Ok(d) => { Step::Done(to, d, vidiem_engine::export::cut_short(&whole, a, b)) } Err(_) if stop.load(Relaxed) => Step::Failed(String::new()), Err(e) => Step::Failed(format!("{e:#}")) }));
         });
     }
     pub fn export_step(&mut self, s: Step) {
@@ -57,7 +59,7 @@ impl App {
             Step::Look => self.export.stage = Stage::Look,
             Step::Start(_) => if let Some(b) = &mut self.export.busy { b.2 = Instant::now(); self.export.stage = Stage::Work; },
             Step::Part(v) => if let Some(b) = &mut self.export.busy { b.1 = v; },
-            Step::Done(to, d) => { self.export.busy = None; self.toast(tf("Exported in {0} seconds", format!("{:.1}", d.seconds)), false); if std::env::var_os("VIDIEM_STATS").is_some() { eprintln!("exported {} in {:.2} s with {}", to.display(), d.seconds, d.encoder); } self.export.last = Some((to, d.seconds, d.encoder)); }
+            Step::Done(to, d, short) => { self.export.busy = None; self.toast(tf("Exported in {0} seconds", format!("{:.1}", d.seconds)), false); if std::env::var_os("VIDIEM_STATS").is_some() { eprintln!("exported {} in {:.2} s with {}", to.display(), d.seconds, d.encoder); } self.export.last = Some((to, d.seconds, d.encoder)); if !short.is_empty() { self.toast(tf("Not complete or damaged, so the picture may stand still or the sound may be missing: {0}", short.join(", ")), true); } self.export.short = short; }
             Step::Failed(e) => { self.export.busy = None; if !e.is_empty() { self.toast(e, true); } }
         }
     }
@@ -83,6 +85,7 @@ impl App {
             if let Some((f, s, e)) = self.export.last.clone() {
                 Frame::NONE.fill(BACK).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
                     ui.horizontal(|ui| { ui.label(RichText::new(i::CHECK).font(icon_font(16.0)).color(AMBER)); ui.label(f.file_name().unwrap_or_default().to_string_lossy()); });
+                    if !self.export.short.is_empty() { ui.label(RichText::new(tf("Not complete or damaged, so the picture may stand still or the sound may be missing: {0}", self.export.short.join(", "))).color(RED)); }
                     dim(ui, &format!("{:.1} s{}", s, if e.is_empty() { String::new() } else { format!(", {e}") }));
                     ui.horizontal(|ui| { if ui.button(t("Play it")).clicked() { let _ = std::process::Command::new("xdg-open").arg(&f).spawn(); } if ui.button(t("Show the folder")).clicked() && let Some(d) = f.parent() { let _ = std::process::Command::new("xdg-open").arg(d).spawn(); } });
                 });

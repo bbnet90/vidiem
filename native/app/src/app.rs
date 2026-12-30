@@ -606,12 +606,14 @@ fn trouble(f: &Path, e: &anyhow::Error) -> String {
     else if e.contains("Invalid data") || e.contains("End of file") || e.contains("unknown length") { tf("{0} cannot be read. It is damaged, not complete, or not a video, picture or sound.", name) }
     else { e }
 }
+/// A file that was cut off can be used, but not without a word
+fn incomplete(s: &Source) -> Option<String> { if s.kind == SourceKind::Image { return None; } media::stops_early(&s.path).map(|t| tf("{0} is not complete: it says {1}, but stops at {2}.", &s.name).replace("{1}", &short(s.duration)).replace("{2}", &short(t))) }
 pub fn read_files(post: &Post, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>) {
     let (mut sources, mut failed) = (vec![], vec![]);
     for f in files {
         if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt") || e.eq_ignore_ascii_case("vtt")) {
             match std::fs::read(&f) { Ok(b) => post.say(Say::Subtitles(vidiem_core::captions::parse_subtitles(&String::from_utf8_lossy(&b)))), Err(e) => failed.push(e.to_string()) }
-        } else { match media::probe(&f) { Ok(s) => sources.push(s), Err(e) => failed.push(trouble(&f, &e)) } }
+        } else { match media::probe(&f) { Ok(s) => { failed.extend(incomplete(&s)); sources.push(s); } Err(e) => failed.push(trouble(&f, &e)) } }
     }
     post.say(Say::Imported { sources, failed, place });
 }

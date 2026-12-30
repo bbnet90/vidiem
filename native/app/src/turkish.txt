@@ -699,3 +699,5 @@ Loudness	Ses düzeyi
 The finished video does not change.	Bitmiş video değişmez.
 Previous key	Önceki anahtar kare
 {0} layers of the deleted clip went with it. Ctrl+Z brings them back.	Silinen klibin {0} katmanı da onunla gitti. Ctrl+Z geri getirir.
+{0} is not complete: it says {1}, but stops at {2}.	{0} eksik: süresi {1} görünüyor ama {2} noktasında bitiyor.
+Not complete or damaged, so the picture may stand still or the sound may be missing: {0}	Dosya eksik ya da bozuk; görüntü donmuş veya ses kesilmiş olabilir: {0}
