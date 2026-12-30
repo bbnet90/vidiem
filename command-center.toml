@@ -4,7 +4,7 @@ manifest_version = 1
 [module]
 id = "vidiem"
 title = "ViDiem"
-version = "0.6.1"
+version = "0.6.2"
 
 [commands]
 panel = ["python", "native/package/command_center.py", "panel"]
