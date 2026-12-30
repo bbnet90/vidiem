@@ -13,9 +13,16 @@ if [ ! -f "$program" ]; then
 fi
 if ldd "$program" | grep -q "not found"; then
     echo "These libraries are missing:" >&2; ldd "$program" | grep "not found" >&2
-    echo "ViDiem needs the libraries of FFmpeg 9 and ALSA from your system." >&2; exit 1
+    if [ -d "$here/lib" ]; then echo "Install them with the package manager of your system. ALSA is called libasound2, alsa-lib or libasound2t64." >&2
+    else echo "ViDiem needs the libraries of FFmpeg 9 and ALSA from your system." >&2; fi
+    exit 1
 fi
 mkdir -p "$home/ai" "$HOME/.local/bin" "$data/applications"
+# The download brings its own FFmpeg. New files take the place of old ones, so a running ViDiem is not disturbed.
+if [ -d "$here/lib" ]; then
+    mkdir -p "$home/lib"
+    for f in "$here"/lib/*; do n=$home/lib/$(basename "$f"); cp -f "$f" "$n.new"; mv -f "$n.new" "$n"; done
+fi
 # A running ViDiem keeps its old file; the new one takes its place at the next start
 if command -v strip >/dev/null; then strip -o "$home/vidiem.new" "$program"; else cp "$program" "$home/vidiem.new"; fi
 chmod 755 "$home/vidiem.new"
@@ -43,4 +50,5 @@ update-desktop-database "$data/applications" 2>/dev/null || true
 command=$HOME/.local/bin/vidiem
 if [ -e "$command" ] && [ ! -L "$command" ] && ! grep -q "vidiem/" "$command"; then echo "$command belongs to another program and was not changed." >&2
 else ln -sf "$home/vidiem" "$command"; fi
+if [ -d "$here/licenses" ]; then mkdir -p "$home/licenses"; cp -f "$here"/licenses/* "$home/licenses/"; fi
 echo "Installed. Look for ViDiem in the app menu, or type: vidiem"

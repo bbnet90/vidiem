@@ -1,0 +1,2 @@
+FROM docker.io/library/debian:12
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential git cmake meson ninja-build nasm pkg-config patchelf clang libclang-dev python3 ca-certificates xz-utils zlib1g-dev libbz2-dev liblzma-dev libmp3lame-dev libdrm-dev libasound2-dev libwayland-dev libxkbcommon-dev libfontconfig-dev libvulkan-dev glslc spirv-headers libnuma-dev >/dev/null
