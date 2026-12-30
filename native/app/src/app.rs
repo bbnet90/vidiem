@@ -36,7 +36,10 @@ pub enum Say {
     Follow(Vec<(Id, bool, Vec<(f64, f64, bool)>)>),
     Done(String),
     Bad(String),
+    Unsaved(String),
 }
+#[derive(PartialEq)]
+enum Leave { No, Ask, Go }
 pub struct Toast { pub text: String, pub bad: bool, pub until: Instant }
 
 pub struct App {
@@ -71,6 +74,13 @@ pub struct App {
     pub search: String,
     pub edit_text: bool,
     saved: f64,
+    /// Saved by another thread, and without a new cover
+    soon: bool,
+    /// The project file that was opened from elsewhere: Ctrl+S writes it too
+    outside: Option<PathBuf>,
+    leave: Leave,
+    quiet: bool,
+    pub gone: Vec<files::Gone>,
     touched: Instant,
     pub blade: bool,
     pub store: Arc<crate::extras::Store>,
@@ -96,18 +106,21 @@ impl App {
         let mut a = Self {
             history: History::new((*p).clone()), player: Player::new(p.clone()), preview: Preview::new(&state.device, &state.queue, wake, store.clone()), saved: p.changed, p, open: false, sel: vec![],
             state, shown: None, thumbs: Thumbs::new(&ctx), waves: Waves::default(), post: Post { to, ctx }, from, settings, view: View::default(), tab: Tab::Media, side: Side::Picture, toasts: vec![], clipboard: vec![],
-            home: files::list(), covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), ai: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], mine: files::mine(), tone: Default::default(),
+            home: files::list(), gone: files::gone(), soon: false, outside: None, leave: Leave::No, quiet: false, covers: Default::default(), stage: Default::default(), export: Default::default(), captions: Default::default(), ai: Default::default(), record: None, help: false, full: false, area: 0, search: String::new(), edit_text: false, touched: Instant::now(), blade: false, store: store.clone(), fonts: vec![], mine: files::mine(), tone: Default::default(),
         };
         let (projects, media): (Vec<_>, Vec<_>) = open.into_iter().partition(|f| f.extension().is_some_and(|e| e == "json"));
         if let Some(f) = projects.first() { a.open_file(f); } else if !media.is_empty() { a.fresh(1920, 1080); a.import(media, Some((0.0, None))); }
+        a.loud();
         a
     }
+    pub fn loud(&self) { self.player.set_volume(if self.settings.mute { 0.0 } else { self.settings.volume }); }
 
     // Projects
     pub fn show_project(&mut self, p: Project) {
         self.stop_ai();
         self.save_now();
         self.player.stop();
+        self.outside = None;
         self.history = History::new(p);
         self.p = self.history.now().clone();
         self.saved = self.p.changed;
@@ -127,11 +140,32 @@ impl App {
         if missing > 0 { self.toast(tf("{0} files are missing. Choose them again in the media panel.", missing), true); }
     }
     pub fn fresh(&mut self, w: u32, h: u32) { let mut p = Project::new(t("New project"), w, h, 30.0); p.changed = 0.0; self.show_project(p); }
-    pub fn open_file(&mut self, f: &Path) { match files::read(f) { Ok(p) => self.show_project(p), Err(e) => self.toast(format!("{}: {e}", t("Cannot open the project")), true) } }
+    pub fn open_file(&mut self, f: &Path) { match files::read(f) { Ok(p) => { self.show_project(p); if !files::inside(f) { self.outside = Some(f.into()); } } Err(e) => self.toast(format!("{}: {e}", t("Cannot open the project")), true) } }
     /// False when it could not be written; after a while it is tried again
     pub fn save_now(&mut self) -> bool {
-        if !self.open || self.p.changed == self.saved { return true; }
-        match files::save(&self.p) { Ok(()) => { self.saved = self.p.changed; self.cover(); true } Err(e) => { self.touched = Instant::now() + Duration::from_secs(10); self.toast(format!("{}: {e:#}", t("Cannot save")), true); false } }
+        if !self.open || self.p.changed == self.saved && !self.soon { return true; }
+        match files::save_in_turn(&self.p, files::turn()) { Ok(()) => { self.saved = self.p.changed; self.soon = false; self.cover(); true } Err(e) => { self.touched = Instant::now() + Duration::from_secs(10); self.toast(format!("{}: {e:#}", t("Cannot save")), true); false } }
+    }
+    /// While working: the window does not wait for the disk
+    fn save_soon(&mut self) {
+        (self.saved, self.soon) = (self.p.changed, true);
+        let (p, turn) = (self.p.clone(), files::turn());
+        self.post.run(move |post| if let Err(e) = files::save_in_turn(&p, turn) { post.say(Say::Unsaved(format!("{e:#}"))); });
+    }
+    /// Ctrl+S
+    fn save_asked(&mut self) {
+        self.saved = -1.0;
+        if !self.save_now() { return; }
+        let Some(f) = self.outside.clone() else { self.toast(t("Saved"), false); return };
+        match files::write(&f, self.p.write().as_bytes()) { Ok(()) => self.toast(tf("Saved in {0}", f.file_name().unwrap_or_default().to_string_lossy()), false), Err(e) => self.toast(format!("{}: {e:#}", t("Cannot save")), true) }
+    }
+    fn save_file(&mut self) {
+        let p = self.p.clone();
+        self.post.run(move |post| {
+            let Some(f) = rfd::FileDialog::new().set_title(t("Save as a file")).set_file_name(format!("{}.json", p.name.replace('/', "-"))).add_filter("ViDiem", &["json"]).save_file() else { return };
+            let f = if f.extension().is_none() { f.with_extension("json") } else { f };
+            post.say(match files::write(&f, p.write().as_bytes()) { Ok(()) => Say::Done(tf("Saved in {0}", f.file_name().unwrap_or_default().to_string_lossy())), Err(e) => Say::Bad(format!("{}: {e:#}", t("Cannot save"))) });
+        });
     }
     fn cover(&self) {
         let Some((_, target)) = &self.shown else { return };
@@ -139,17 +173,26 @@ impl App {
         let (w, h) = (target.width, target.height);
         let d = self.preview.compositor.read(target);
         let id = self.p.id.clone();
-        std::thread::spawn(move || {
+        let make = move || {
             let Some(i) = image::RgbaImage::from_raw(w, h, d) else { return };
             let k = image::imageops::thumbnail(&i, (w * 180 / h.max(1)).max(1), 180);
             let mut out = std::io::Cursor::new(vec![]);
             if k.write_to(&mut out, image::ImageFormat::Png).is_ok() { files::save_cover(&id, out.get_ref()); }
-        });
+        };
+        // At once: the list of projects shows it next, or the program ends
+        make();
     }
-    pub fn go_home(&mut self) { self.save_now(); self.player.stop(); self.open = false; self.home = files::list(); self.covers.clear(); }
+    pub fn go_home(&mut self) { self.save_now(); self.player.stop(); self.open = false; self.look_home(); self.covers.clear(); }
+    pub fn look_home(&mut self) { (self.home, self.gone) = (files::list(), files::gone()); }
 
     // Changes
-    pub fn edit<R>(&mut self, run: Option<&str>, f: impl FnOnce(&mut Project) -> R) -> R { let r = self.history.change(run, f); self.took(); r }
+    pub fn edit<R>(&mut self, run: Option<&str>, f: impl FnOnce(&mut Project) -> R) -> R {
+        let mut lost = 0;
+        let r = self.history.change_then(run, f, |p, old| lost = p.follow(old));
+        self.took();
+        if lost > 0 && run.is_none() { self.toast(tf("{0} layers of the deleted clip went with it. Ctrl+Z brings them back.", lost), false); }
+        r
+    }
     pub fn put(&mut self, run: Option<&str>, p: Project) { self.history.put(run, p); self.took(); }
     fn took(&mut self) {
         self.p = self.history.now().clone();
@@ -239,14 +282,24 @@ impl App {
         let fresh = self.p.width == 1920 && self.p.height == 1080 && self.p.fps == 30.0;
         self.edit(None, |p| {
             if first && fresh && s.width > 0 {
-                let k = (1080.0 / s.width.min(s.height) as f64).min(1.0);
+                // Only the shape: how large the finished video becomes is chosen when it is exported
+                let k = 1080.0 / s.width.min(s.height) as f64;
                 let even = |v: u32| ((v as f64 * k / 2.0).round() as u32 * 2).max(16);
-                (p.width, p.height) = (even(s.width), even(s.height));
+                if (0.4..=2.5).contains(&(s.width as f64 / s.height.max(1) as f64)) { (p.width, p.height) = (even(s.width), even(s.height)); }
                 if s.fps > 45.0 { p.fps = s.fps.round().min(60.0); } else if s.fps > 1.0 { p.fps = (s.fps * 1000.0).round() / 1000.0; }
             }
             // A sound let go over the videos goes to the sounds
             p.add_clip(c.clone(), track, at) || p.add_clip(c, None, at)
         });
+        self.sel = vec![id];
+    }
+    /// As a layer over the main track
+    pub fn place_above(&mut self, id: &str, at: f64) {
+        let Some(s) = self.p.source(id).cloned() else { return };
+        if s.kind == SourceKind::Audio || !self.p.clips().any(|c| c.seen()) { self.place(id, at, None); return; }
+        let c = Clip::new(if s.kind == SourceKind::Video { ClipKind::Video } else { ClipKind::Image }, Some(&s));
+        let id = c.id.clone();
+        self.edit(None, |p| { let n = p.add_track(TrackKind::Overlay); let t = p.tracks[n].id.clone(); p.add_clip(c, Some(&t), at) });
         self.sel = vec![id];
     }
     pub fn add_text(&mut self, make: fn() -> (TextStyle, Option<Animation>, Option<Animation>, f64)) {
@@ -344,6 +397,7 @@ impl App {
                 Say::Follow(l) => self.follow_done(l),
                 Say::Done(s) => self.toast(s, false),
                 Say::Bad(s) => self.toast(s, true),
+                Say::Unsaved(e) => { self.saved = -1.0; self.touched = Instant::now() + Duration::from_secs(10); self.toast(format!("{}: {e}", t("Cannot save")), true); }
             }
         }
     }
@@ -444,7 +498,7 @@ impl App {
         let (n, c, s, cs) = (Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT, Modifiers::COMMAND | Modifiers::SHIFT);
         if has(cs, Key::Z) || has(c, Key::Y) { self.redo(); }
         if has(c, Key::Z) { self.undo(); }
-        if has(c, Key::S) { self.saved = -1.0; if self.save_now() { self.toast(t("Saved"), false); } }
+        if has(c, Key::S) { self.save_asked(); }
         if has(c, Key::I) { self.pick_media(false); }
         if has(c, Key::E) { self.export.open = true; }
         if has(cs, Key::V) { self.paste_look(); }
@@ -527,18 +581,31 @@ impl App {
             head(ui, t("Preview"));
             let mut s = self.settings.sharp;
             if choice(ui, "sharp", t("Sharpness"), &mut s, &[(0, t("Full")), (1, t("Half")), (2, t("Quarter"))]) { self.settings.sharp = s; let _ = self.settings.save(); }
+            head(ui, t("Project file"));
+            if ui.button(icon_text(i::FOLDER_OPEN, t("Save as a file"))).on_hover_text(t("For a backup or another computer. The videos stay where they are.")).clicked() { self.save_file(); ui.close(); }
             head(ui, t("OpenRouter key"));
             self.key_box(ui);
         });
     }
 }
 
+/// What is wrong with a file, in words that help
+fn trouble(f: &Path, e: &anyhow::Error) -> String {
+    let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let e = e.to_string();
+    if std::fs::metadata(f).is_ok_and(|m| m.len() == 0) { tf("{0} is empty.", name) }
+    else if std::fs::metadata(f).is_err() { tf("{0} was not found.", name) }
+    else if e.contains("neither picture nor sound") || e.contains("no picture size") { tf("{0} has neither picture nor sound.", name) }
+    else if e.contains("Permission denied") { tf("{0} may not be opened: you have no permission.", name) }
+    else if e.contains("Invalid data") || e.contains("End of file") || e.contains("unknown length") { tf("{0} cannot be read. It is damaged, not complete, or not a video, picture or sound.", name) }
+    else { e }
+}
 pub fn read_files(post: &Post, files: Vec<PathBuf>, place: Option<(f64, Option<Id>)>) {
     let (mut sources, mut failed) = (vec![], vec![]);
     for f in files {
         if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt") || e.eq_ignore_ascii_case("vtt")) {
             match std::fs::read(&f) { Ok(b) => post.say(Say::Subtitles(vidiem_core::captions::parse_subtitles(&String::from_utf8_lossy(&b)))), Err(e) => failed.push(e.to_string()) }
-        } else { match media::probe(&f) { Ok(s) => sources.push(s), Err(e) => failed.push(e.to_string()) } }
+        } else { match media::probe(&f) { Ok(s) => sources.push(s), Err(e) => failed.push(trouble(&f, &e)) } }
     }
     post.say(Say::Imported { sources, failed, place });
 }
@@ -556,6 +623,12 @@ impl eframe::App for App {
         if self.open {
             { let c = ctx.clone(); let at = self.time(); self.store.need(&self.p, at, move || c.request_repaint()); }
             self.keys(&ctx);
+            self.player.tend();
+            if self.player.playing() && self.player.rate() == 1.0 {
+                let silent = self.player.silent();
+                if silent && !self.quiet && self.p.sources.iter().any(|s| s.has_audio) { self.toast(t("No sound device was found. The video plays without sound."), true); }
+                self.quiet = silent;
+            }
             if self.player.playing() { let (at, d) = (self.time(), self.p.duration()); if (self.player.rate() > 0.0 && at >= d) || (self.player.rate() < 0.0 && at <= 0.0) { if self.settings.again && self.player.rate() > 0.0 { let v = self.player.rate(); self.player.play(0.0, v); } else { self.player.stop(); self.seek(at); } } ctx.request_repaint(); }
             if self.full {
                 CentralPanel::default().frame(Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.stage(ui));
@@ -568,17 +641,36 @@ impl eframe::App for App {
             }
             self.export_window(&ctx);
             self.help_window(&ctx);
-            if self.p.changed != self.saved { if self.touched.elapsed() > Duration::from_millis(1200) && !self.player.playing() { self.save_now(); } else { ctx.request_repaint_after(Duration::from_millis(1300)); } }
+            if self.p.changed != self.saved { if self.touched.elapsed() > Duration::from_millis(1200) && !self.player.playing() { self.save_soon(); } else { ctx.request_repaint_after(Duration::from_millis(1300)); } }
         } else { CentralPanel::default().frame(Frame::NONE.fill(BACK)).show(ui, |ui| self.home(ui)); }
         // Files that were let go somewhere else than over the timeline
         if let Some((Some(f), _)) = &mut self.view.fall { let f = std::mem::take(f); self.view.fall = None; if !self.open { self.fresh(1920, 1080); } self.import(f, None); }
+        self.leaving(&ctx);
         self.show_toasts(&ctx);
         self.stage.whole.push(begin.elapsed().as_secs_f32() * 1000.0);
         if self.stage.whole.len() > 2000 { self.stage.whole.drain(..1000); }
     }
-    fn on_exit(&mut self) { self.save_now(); self.player.stop(); self.preview.forget(); vidiem_engine::reader::finish(); std::process::exit(0); }
+    fn on_exit(&mut self) { self.leave = Leave::Go; self.save_now(); self.player.stop(); self.preview.forget(); vidiem_engine::export::finish(); vidiem_engine::reader::finish(); std::process::exit(0); }
 }
 impl App {
+    /// Closing must not throw away an export or a recording
+    fn leaving(&mut self, ctx: &Context) {
+        let (writes, records) = (self.export.working(), self.record.is_some());
+        if ctx.input(|i| i.viewport().close_requested()) && self.leave != Leave::Go && (writes || records) { ctx.send_viewport_cmd(ViewportCommand::CancelClose); self.leave = Leave::Ask; }
+        if self.leave != Leave::Ask { return; }
+        if !writes && !records { self.leave = Leave::No; return; }
+        let r = Modal::new(egui::Id::new("leave")).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.heading(t(if writes { "The export is still running" } else { "The recording is still running" }));
+            ui.label(t(if writes { "If you close now, the video is not finished." } else { "If you close now, the recording is lost." }));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(t(if writes { "Keep exporting" } else { "Keep recording" })).clicked() { self.leave = Leave::No; }
+                if ui.button(RichText::new(t("Close anyway")).color(RED)).clicked() { self.export.cancel(); self.leave = Leave::Go; ctx.send_viewport_cmd(ViewportCommand::Close); }
+            });
+        });
+        if r.should_close() && self.leave == Leave::Ask { self.leave = Leave::No; }
+    }
     fn show_toasts(&mut self, ctx: &Context) {
         self.toasts.retain(|t| t.until > Instant::now());
         if self.toasts.is_empty() { return; }

@@ -7,11 +7,20 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
 use vidiem_engine::export::{Options, *};
 
-pub enum Step { Start(PathBuf), Part(f32), Done(PathBuf, Done), Failed(String) }
+pub enum Step { /** Shaking and people are looked for first */ Look, Start(PathBuf), Part(f32), Done(PathBuf, Done), Failed(String) }
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Stage { #[default] Choose, Look, Work }
 #[derive(Default)]
-pub struct State { pub open: bool, kind: u8, part: Option<(f64, f64)>, busy: Option<(Arc<AtomicBool>, f32, Instant)>, last: Option<(PathBuf, f64, &'static str)> }
+pub struct State { pub open: bool, kind: u8, part: Option<(f64, f64)>, busy: Option<(Arc<AtomicBool>, f32, Instant)>, stage: Stage, last: Option<(PathBuf, f64, &'static str)> }
 
-impl State { pub fn fresh(&mut self) { self.part = None; self.last = None; } }
+/// "1:02.5" or "62.5"
+fn seconds(s: &str) -> Option<f64> { s.trim().replace(',', ".").split(':').try_fold(0.0, |a, x| Some(a * 60.0 + x.trim().parse::<f64>().ok()?)) }
+impl State {
+    /// A file is being written
+    pub fn working(&self) -> bool { self.busy.is_some() && self.stage != Stage::Choose }
+    pub fn cancel(&self) { if let Some(b) = &self.busy { b.0.store(true, Relaxed); } }
+    pub fn fresh(&mut self) { self.part = None; self.last = None; }
+}
 impl App {
     pub fn extras(&self) -> Arc<dyn vidiem_engine::preview::Extras> { self.store.clone() }
     fn options(&self) -> Options {
@@ -28,13 +37,16 @@ impl App {
         self.export.last = None;
         let store = self.store.clone();
         self.export.busy = Some((stop.clone(), 0.0, Instant::now()));
+        self.export.stage = Stage::Choose;
         self.post.run(move |post| {
             let to = to.or_else(|| rfd::FileDialog::new().set_title(t("Export")).set_file_name(format!("{}.{ext}", p.name.replace('/', "-"))).add_filter(ext, &[ext]).save_file());
             let Some(to) = to else { post.say(Say::Export(Step::Failed(String::new()))); return };
             let to = if to.extension().is_none() { to.with_extension(ext) } else { to };
-            post.say(Say::Export(Step::Start(to.clone())));
+            post.say(Say::Export(Step::Look));
             // A file has to be looked through before its shaking can be taken away
             while !o.sound_only && !store.need(&p, 0.0, || {}) && !stop.load(Relaxed) { std::thread::sleep(std::time::Duration::from_millis(200)); }
+            if stop.load(Relaxed) { post.say(Say::Export(Step::Failed(String::new()))); return; }
+            post.say(Say::Export(Step::Start(to.clone())));
             let k = post.clone();
             let r = export(&d, &q, p, o, &to, extras, stop.clone(), move |v| k.say(Say::Export(Step::Part(v))));
             post.say(Say::Export(match r { Ok(d) => Step::Done(to, d), Err(_) if stop.load(Relaxed) => Step::Failed(String::new()), Err(e) => Step::Failed(format!("{e:#}")) }));
@@ -42,7 +54,8 @@ impl App {
     }
     pub fn export_step(&mut self, s: Step) {
         match s {
-            Step::Start(_) => if let Some(b) = &mut self.export.busy { b.2 = Instant::now(); },
+            Step::Look => self.export.stage = Stage::Look,
+            Step::Start(_) => if let Some(b) = &mut self.export.busy { b.2 = Instant::now(); self.export.stage = Stage::Work; },
             Step::Part(v) => if let Some(b) = &mut self.export.busy { b.1 = v; },
             Step::Done(to, d) => { self.export.busy = None; self.toast(tf("Exported in {0} seconds", format!("{:.1}", d.seconds)), false); if std::env::var_os("VIDIEM_STATS").is_some() { eprintln!("exported {} in {:.2} s with {}", to.display(), d.seconds, d.encoder); } self.export.last = Some((to, d.seconds, d.encoder)); }
             Step::Failed(e) => { self.export.busy = None; if !e.is_empty() { self.toast(e, true); } }
@@ -56,7 +69,13 @@ impl App {
             if let Some((stop, v, since)) = &self.export.busy {
                 ui.add(ProgressBar::new(*v).fill(AMBER).desired_height(10.0).corner_radius(5.0));
                 let gone = since.elapsed().as_secs_f64();
-                ui.label(if *v > 0.03 { format!("{:.0} %, {}", v * 100.0, tf("about {0} left", short((gone / *v as f64 - gone).max(0.0)))) } else { t("Choose where to save it").into() });
+                ui.label(match self.export.stage {
+                    Stage::Choose => t("Choose where to save it").to_string(),
+                    Stage::Look => t("Looking through the videos first").into(),
+                    Stage::Work if *v >= 0.99 => t("Finishing the file").into(),
+                    Stage::Work if *v > 0.03 => format!("{:.0} %, {}", v * 100.0, tf("about {0} left", short((gone / *v as f64 - gone).max(0.0)))),
+                    Stage::Work => format!("{:.0} %", v * 100.0),
+                });
                 if ui.button(t("Stop")).clicked() { stop.store(true, Relaxed); }
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
                 return;
@@ -81,7 +100,7 @@ impl App {
             }
             let mut part = self.export.part.is_some();
             if switch(ui, t("Only a part"), &mut part).changed() { let at = self.time(); self.export.part = part.then(|| self.chosen().map_or((at.min(d - 0.1).max(0.0), d), |c| (c.start, c.end()))); }
-            if let Some((a, b)) = &mut self.export.part { ui.horizontal(|ui| { ui.add(DragValue::new(a).range(0.0..=(*b - 0.05).max(0.0)).speed(0.05).suffix(" s")); ui.label("–"); ui.add(DragValue::new(b).range(*a + 0.05..=d.max(*a + 0.05)).speed(0.05).suffix(" s")); }); }
+            if let Some((a, b)) = &mut self.export.part { ui.horizontal(|ui| { ui.add(DragValue::new(a).range(0.0..=(*b - 0.05).max(0.0)).speed(0.05).custom_formatter(|v, _| clock(v)).custom_parser(seconds)); ui.label("–"); ui.add(DragValue::new(b).range(*a + 0.05..=d.max(*a + 0.05)).speed(0.05).custom_formatter(|v, _| clock(v)).custom_parser(seconds)); }); }
             let o = self.options();
             if k == 0 { let (w, h) = size(&self.p, o.short); dim(ui, &format!("{w} × {h}, {:.0} fps, {}", o.fps, tf("about {0} MB", format!("{:.0}", ((bitrate(w, h, o.fps, &o) + 256_000) as f64 * (o.to - o.from).max(0.0) / 8e6).max(1.0))))); }
             ui.add_space(6.0);

@@ -428,6 +428,9 @@ pub struct Project {
     pub changed: f64,
     #[serde(default = "always", skip_serializing_if = "yes")]
     pub magnet: bool,
+    /// Texts, layers and sounds stay with the moment of the main track that they belong to
+    #[serde(default = "always", skip_serializing_if = "yes")]
+    pub link: bool,
 }
 fn flat(v: &[f32; 3]) -> bool { *v == [0.0; 3] }
 fn always() -> bool { true }
@@ -440,7 +443,7 @@ impl Project {
     pub fn new(name: &str, width: u32, height: u32, fps: f64) -> Self {
         Self {
             app: "vidiem".into(), format: 1, id: new_id(), name: name.into(), width, height, fps, background: "#000000".into(), sources: vec![],
-            tracks: vec![Track::new(TrackKind::Main)], markers: vec![], changed: now_ms(), magnet: true,
+            tracks: vec![Track::new(TrackKind::Main)], markers: vec![], changed: now_ms(), magnet: true, link: true,
         }
     }
     pub fn duration(&self) -> f64 {

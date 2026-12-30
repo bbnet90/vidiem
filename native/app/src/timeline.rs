@@ -26,11 +26,13 @@ pub enum Drag {
 pub struct View { pub fall: Option<(Option<Vec<std::path::PathBuf>>, Pos2)>, pub zoom: f32, pub x: f32, pub y: f32, pub snap: bool, pub zoom_by: f32, pub fit: bool, pub drag: Option<Drag>, pub line: Option<f64>, follow: bool, /** What is carried from the panel: source */ pub drop: Option<Id>, menu: Option<f64> }
 impl Default for View { fn default() -> Self { Self { fall: None, zoom: 60.0, x: 0.0, y: 0.0, snap: true, zoom_by: 1.0, fit: true, drag: None, line: None, follow: false, drop: None, menu: None } } }
 
+/// Height of the stretch above all tracks where a new layer is made
+const NEW: f32 = 22.0;
 fn height(k: TrackKind) -> f32 { match k { TrackKind::Main => 66.0, TrackKind::Overlay => 48.0, TrackKind::Text => 30.0, TrackKind::Audio => 46.0 } }
 struct Row { track: usize, y: f32, h: f32 }
 /// From top to bottom: what lies on top first, then the main track, then sound
 fn rows(p: &Project) -> Vec<Row> {
-    let mut y = RULER + GAP;
+    let mut y = RULER + GAP + NEW;
     let order = (0..p.tracks.len()).rev().filter(|&n| p.tracks[n].kind != TrackKind::Audio).chain((0..p.tracks.len()).filter(|&n| p.tracks[n].kind == TrackKind::Audio));
     order.map(|track| { let h = height(p.tracks[track].kind); let r = Row { track, y, h }; y += h + GAP; r }).collect()
 }
@@ -84,6 +86,7 @@ impl App {
             ui.separator();
             if tool(ui, i::MAGNET, t("Snapping (N)"), self.view.snap).clicked() { self.view.snap = !self.view.snap; }
             if tool(ui, i::ALIGN_HORIZONTAL_DISTRIBUTE_CENTER, t("Close gaps on the main track"), self.p.magnet).clicked() { let on = !self.p.magnet; self.edit(None, |p| p.set_magnet(on)); }
+            if tool(ui, i::LINK, t("Texts, layers and sounds move along with the main track"), self.p.link).clicked() { self.edit(None, |p| { p.link = !p.link; p.changed = now_ms(); }); }
             if tool(ui, i::SLICE, t("Blade (B)"), self.blade).clicked() { self.blade = !self.blade; }
         });
     }
@@ -144,7 +147,7 @@ impl App {
         if middle && a.contains_pointer() { let d = ui.input(|i| i.pointer.delta()); self.view.x -= d.x; self.view.y -= d.y; ui.ctx().set_cursor_icon(CursorIcon::Grabbing); return; }
         // Dropping a file from the panel
         if let Some(id) = self.view.drop.clone() {
-            if ui.input(|i| i.pointer.any_released()) { self.view.drop = None; if body.contains(p) { let track = rows.iter().find(|r| { let y = body.top() + r.y - self.view.y; (y..y + r.h).contains(&p.y) }).map(|r| self.p.tracks[r.track].id.clone()); let at = self.t(body, p.x).max(0.0); let points = self.p.snap_points(&[], None); let at = self.snapped(at, &points); self.view.line = None; self.place(&id, at, track.as_deref()); } return; }
+            if ui.input(|i| i.pointer.any_released()) { self.view.drop = None; if body.contains(p) { let track = rows.iter().find(|r| { let y = body.top() + r.y - self.view.y; (y..y + r.h).contains(&p.y) }).map(|r| self.p.tracks[r.track].id.clone()); let at = self.t(body, p.x).max(0.0); let points = self.p.snap_points(&[], None); let at = self.snapped(at, &points); self.view.line = None; if (body.top() + RULER..body.top() + RULER + NEW + GAP).contains(&p.y) { self.place_above(&id, at); } else { self.place(&id, at, track.as_deref()); } } return; }
             if body.contains(p) { self.view.line = Some(self.t(body, p.x).max(0.0)); } else { self.view.line = None; }
             return;
         }
@@ -198,6 +201,7 @@ impl App {
                 let to = self.snapped(at, &points);
                 let mut q = (**base).clone();
                 q.trim(id, *edge, to);
+                q.follow(base);
                 // Also when it is back at its old place
                 if q.clip(id).map(|c| (c.start, c.duration, c.input)) != self.p.clip(id).map(|c| (c.start, c.duration, c.input)) { self.put(Some("trim"), q); }
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -250,12 +254,13 @@ impl App {
         let first = ids.iter().filter_map(|id| self.p.clip(id)).map(|c| c.start).fold(f64::INFINITY, f64::min);
         *delta = d.max(-first);
         let home = self.p.find(main).map(|f| f.0);
-        let over = rows.iter().find(|r| { let y = body.top() + r.y - self.view.y; (y - GAP / 2.0..y + r.h + GAP / 2.0).contains(&p.y) });
+        let above = p.y < body.top() + RULER + NEW + GAP;
+        let over = rows.iter().find(|r| { let y = body.top() + r.y - self.view.y; !above && (y - GAP / 2.0..y + r.h + GAP / 2.0).contains(&p.y) });
         *target = match over {
             Some(r) if Some(r.track) == home => Target::Same,
             Some(r) if fits(c.kind, self.p.tracks[r.track].kind) && !self.p.tracks[r.track].locked => Target::Track(self.p.tracks[r.track].id.clone()),
             Some(_) => Target::Same,
-            None if p.y < body.top() + RULER + 60.0 && c.kind != ClipKind::Audio => Target::NewAbove,
+            None if p.y < body.top() + RULER + NEW + GAP && c.kind != ClipKind::Audio => Target::NewAbove,
             None => if c.kind == ClipKind::Audio { Target::NewSound } else { Target::Same },
         };
     }
@@ -372,6 +377,13 @@ impl App {
         if p.clips().next().is_none() {
             on.text(lanes.center(), Align2::CENTER_CENTER, t("Import a video and click it, or drag it here."), FontId::proportional(14.0), DIM);
         }
+        // Where a new layer can be made
+        let carried = self.view.drop.is_some() || p.clips().any(|c| c.kind != ClipKind::Audio && ghosts.contains(&c.id));
+        if carried && p.clips().next().is_some() {
+            let q = Rect::from_min_size(pos2(body.left() + 4.0, body.top() + RULER + 2.0), vec2(body.width() - 8.0, NEW));
+            on.rect(q, 5.0, AMBER.gamma_multiply(0.08), Stroke::new(1.0, AMBER.gamma_multiply(0.5)), StrokeKind::Inside);
+            on.text(q.center(), Align2::CENTER_CENTER, t("Drop it here to lay it over the video"), FontId::proportional(11.0), AMBER);
+        }
         // What is carried
         if !ghosts.is_empty() {
             let magnet = p.magnet;
@@ -381,7 +393,7 @@ impl App {
                 let row = match &target { Some(Target::Track(k)) => rows.iter().find(|r| p.tracks[r.track].id == *k), _ => rows.iter().find(|r| r.track == tr) };
                 let Some(row) = row else { continue };
                 let mut q = self.rect(body, row, c).translate(vec2(shift as f32 * self.view.zoom, 0.0));
-                if target == Some(Target::NewAbove) { q = q.translate(vec2(0.0, body.top() + RULER + 2.0 - q.top())); }
+                if target == Some(Target::NewAbove) { q = Rect::from_min_size(pos2(q.left(), body.top() + RULER + 2.0), vec2(q.width(), NEW)); }
                 if target == Some(Target::NewSound) { q = q.translate(vec2(0.0, rows.last().map_or(0.0, |r| body.top() + r.y + r.h + GAP - self.view.y) - q.top())); }
                 on.rect(q, 5.0, clip_colour(c.kind).gamma_multiply(0.75), Stroke::new(1.5, AMBER), StrokeKind::Inside);
                 on.with_clip_rect(q.intersect(lanes)).text(q.left_top() + vec2(8.0, 5.0), Align2::LEFT_TOP, label(c), FontId::proportional(11.5), TEXT);

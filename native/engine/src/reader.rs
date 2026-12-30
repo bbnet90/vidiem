@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
 /// Memory that pictures ahead may take in all readers together
-const MEMORY: u64 = 1_200_000_000;
+static MEMORY: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
+    let all = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| s.lines().next()?.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(8_000_000) * 1024;
+    (all / 12).clamp(300_000_000, 1_200_000_000)
+});
 static USED: AtomicU64 = AtomicU64::new(0);
 static RUNNING: AtomicU64 = AtomicU64::new(0);
 /// Waits until the threads of dropped readers are gone. The graphics driver can hang when the program ends while one still works.
@@ -113,7 +116,7 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
                 }
                 // It was tried and there is nothing better: nobody has to wait for it any longer
                 if vain && s.vain != Some(w.time.to_bits()) { s.vain = Some(w.time.to_bits()); s.came += 1; shared.come.notify_all(); (shared.ready)(); }
-                let room = USED.load(Relaxed) + size < MEMORY;
+                let room = USED.load(Relaxed) + size < *MEMORY;
                 if vain {
                 } else if w.speed > 0.0 && room {
                     let last = s.frames.back().map_or(w.time, |f| if f.until.is_infinite() { f64::INFINITY } else { f.time });
@@ -151,7 +154,7 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
             }
             Job::Back(t) => {
                 // From a key picture forwards, keeping only the last few before the wanted one
-                let many = ((MEMORY / 4 / size.max(1)) as f64).clamp(4.0, 48.0);
+                let many = ((*MEMORY / 4 / size.max(1)) as f64).clamp(4.0, 48.0);
                 let from = (t - many / fps).max(0.0);
                 let mut list: Vec<Frame> = vec![];
                 let mut f = v.at(from, |_| !shared.state.lock().closed)?;

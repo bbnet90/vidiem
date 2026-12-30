@@ -5,6 +5,10 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use vidiem_core::model::*;
 
+fn listen<T: cpal::SizedSample>(d: &cpal::Device, c: cpal::StreamConfig, to: Arc<Mutex<Vec<f32>>>) -> Result<cpal::Stream, cpal::Error> where f32: cpal::FromSample<T> {
+    let many = c.channels.max(1) as usize;
+    d.build_input_stream::<T, _, _>(c, move |x: &[T], _| to.lock().extend(x.chunks(many).map(|c| c.iter().map(|v| <f32 as cpal::FromSample<T>>::from_sample_(*v)).sum::<f32>() / many as f32)), |_| (), None)
+}
 pub struct Recorder { _stream: cpal::Stream, data: Arc<Mutex<Vec<f32>>>, rate: u32, at: f64 }
 impl Recorder {
     fn new(at: f64) -> anyhow::Result<Self> {
@@ -15,7 +19,8 @@ impl Recorder {
         let data = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * 60)));
         let to = data.clone();
         let config = cpal::StreamConfig { channels: c.channels(), sample_rate: rate, buffer_size: cpal::BufferSize::Default };
-        let s = d.build_input_stream::<f32, _, _>(config, move |x: &[f32], _| to.lock().extend(x.chunks(many).map(|c| c.iter().sum::<f32>() / many as f32)), |_| (), None)?;
+        use cpal::SampleFormat::*;
+        let s = match c.sample_format() { I16 => listen::<i16>(&d, config, to), I32 => listen::<i32>(&d, config, to), U16 => listen::<u16>(&d, config, to), U8 => listen::<u8>(&d, config, to), _ => listen::<f32>(&d, config, to) }?;
         s.play()?;
         Ok(Self { _stream: s, data, rate, at })
     }

@@ -9,11 +9,11 @@ fn projects() -> PathBuf { folder().join("projects") }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings { pub turkish: bool, /** The user's own key; only sent to OpenRouter */ pub key: String, pub model: String, pub speech: String, /** Captions through OpenRouter instead of on this computer */ pub online: bool, /** The speech model on this computer */ pub listen: String, /** The language model for the captions */ pub helper: String, pub export_short: u32, pub export_fps: f64, pub export_quality: u8, pub export_codec: u8, pub export_folder: String, pub sharp: u8, /** Play again from the start */ pub again: bool, /** Lines over the picture: 0 none, 1 thirds, 2 safe edge, 3 what phone apps cover */ pub lines: u8, /** Order of the files: 0 as added, 1 name, 2 length */ pub order: u8 }
+pub struct Settings { pub turkish: bool, /** The user's own key; only sent to OpenRouter */ pub key: String, pub model: String, pub speech: String, /** Captions through OpenRouter instead of on this computer */ pub online: bool, /** The speech model on this computer */ pub listen: String, /** The language model for the captions */ pub helper: String, pub export_short: u32, pub export_fps: f64, pub export_quality: u8, pub export_codec: u8, pub export_folder: String, pub sharp: u8, /** Play again from the start */ pub again: bool, /** Lines over the picture: 0 none, 1 thirds, 2 safe edge, 3 what phone apps cover */ pub lines: u8, /** Order of the files: 0 as added, 1 name, 2 length */ pub order: u8, /** Loudness while editing; the finished video does not change */ pub volume: f32, pub mute: bool }
 impl Default for Settings {
     fn default() -> Self {
         let l = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
-        Self { turkish: l.starts_with("tr"), key: String::new(), model: "openai/whisper-large-v3-turbo".into(), speech: String::new(), online: false, listen: "turbo".into(), helper: "anthropic/claude-haiku-5.5".into(), export_short: 1080, export_fps: 0.0, export_quality: 1, export_codec: 0, export_folder: String::new(), sharp: 0, again: false, lines: 0, order: 0 }
+        Self { turkish: l.starts_with("tr"), key: String::new(), model: "openai/whisper-large-v3-turbo".into(), speech: String::new(), online: false, listen: "turbo".into(), helper: "anthropic/claude-haiku-5.5".into(), export_short: 1080, export_fps: 0.0, export_quality: 1, export_codec: 0, export_folder: String::new(), sharp: 0, again: false, lines: 0, order: 0, volume: 1.0, mute: false }
     }
 }
 impl Settings {
@@ -40,7 +40,60 @@ pub fn write(path: &Path, data: &[u8]) -> Result<()> {
     Ok(done?)
 }
 fn safe(id: &str) -> bool { !id.is_empty() && id.len() < 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') }
-pub fn save(p: &Project) -> Result<()> { anyhow::ensure!(safe(&p.id), "bad project id"); write(&projects().join(format!("{}.json", p.id)), p.write().as_bytes()) }
+/// Two threads may save: what was asked for later is never overwritten by something older
+static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Id, u64>>> = std::sync::LazyLock::new(Default::default);
+pub fn turn() -> u64 { static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1); N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) }
+pub fn save_in_turn(p: &Project, turn: u64) -> Result<()> {
+    let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if l.get(&p.id).is_some_and(|x| *x > turn) { return Ok(()); }
+    save(p)?;
+    l.insert(p.id.clone(), turn);
+    Ok(())
+}
+const EVERY: f64 = 600_000.0;
+const KEEP: usize = 12;
+fn versions(id: &str) -> PathBuf { folder().join("versions").join(id) }
+/// Earlier states of a project, the newest first, with the time in milliseconds
+pub fn earlier(id: &str) -> Vec<(f64, PathBuf)> {
+    if !safe(id) { return vec![]; }
+    let mut v: Vec<(f64, PathBuf)> = std::fs::read_dir(versions(id)).into_iter().flatten().flatten().filter_map(|e| Some((e.path().file_stem()?.to_str()?.parse().ok()?, e.path()))).collect();
+    v.sort_by(|a, b| b.0.total_cmp(&a.0));
+    v
+}
+pub fn save(p: &Project) -> Result<()> {
+    anyhow::ensure!(safe(&p.id), "bad project id");
+    let to = projects().join(format!("{}.json", p.id));
+    // Every ten minutes of work the state before is kept
+    let old = earlier(&p.id);
+    if to.exists() && old.first().is_none_or(|o| now_ms() - o.0 > EVERY) && let Ok(d) = std::fs::read(&to) && Project::read(&String::from_utf8_lossy(&d)).is_ok_and(|q| q.clips().next().is_some()) {
+        if write(&versions(&p.id).join(format!("{:.0}.json", now_ms())), &d).is_ok() { for (_, f) in old.iter().skip(KEEP - 1) { let _ = std::fs::remove_file(f); } }
+    }
+    write(&to, p.write().as_bytes())
+}
+pub fn inside(f: &Path) -> bool { f.canonicalize().ok().zip(projects().canonicalize().ok()).is_some_and(|(f, d)| f.starts_with(d)) }
+/// A project that is not in the list: deleted, or its file cannot be read
+pub struct Gone { pub path: PathBuf, pub name: String, pub broken: bool }
+pub fn gone() -> Vec<Gone> {
+    let files = |d: PathBuf| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect::<Vec<_>>();
+    let mut v: Vec<Gone> = files(projects()).into_iter().filter(|f| read(f).is_err()).map(|path| Gone { name: path.file_name().unwrap_or_default().to_string_lossy().into(), path, broken: true }).collect();
+    v.extend(files(folder().join("deleted")).into_iter().filter_map(|path| Some(Gone { name: read(&path).ok()?.name, path, broken: false })));
+    v
+}
+/// Back into the list. A broken file is put aside and its last readable version takes its place.
+pub fn bring_back(g: &Gone) -> Result<()> {
+    let id = g.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let to = projects().join(format!("{id}.json"));
+    if g.broken {
+        let p = earlier(&id).into_iter().find_map(|(_, f)| read(&f).ok()).context("no earlier version")?;
+        let mut aside = g.path.clone().into_os_string();
+        aside.push(".broken");
+        std::fs::rename(&g.path, aside)?;
+        return write(&to, p.write().as_bytes());
+    }
+    anyhow::ensure!(!to.exists(), "a project with this name is there already");
+    std::fs::create_dir_all(projects())?;
+    Ok(std::fs::rename(&g.path, to)?)
+}
 pub fn save_cover(id: &str, png: &[u8]) { if safe(id) { let _ = write(&projects().join(format!("{id}.png")), png); } }
 pub fn read(path: &Path) -> Result<Project> {
     let mut p = Project::read(&std::fs::read_to_string(path)?).map_err(|e| anyhow::anyhow!(e))?;

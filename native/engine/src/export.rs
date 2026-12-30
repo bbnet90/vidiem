@@ -119,56 +119,114 @@ impl Back {
     }
 }
 
-fn open_encoder(o: &Options, w: u32, h: u32, header: bool) -> Result<(ff::encoder::Video, &'static str)> {
+/// Pictures in the memory of an Intel or AMD card, for its own encoder
+struct Card { device: *mut ff::ffi::AVBufferRef, frames: *mut ff::ffi::AVBufferRef }
+impl Card {
+    fn open(node: &Path, w: u32, h: u32) -> Option<Self> {
+        let node = std::ffi::CString::new(node.to_string_lossy().as_bytes()).ok()?;
+        unsafe {
+            let mut c = Card { device: std::ptr::null_mut(), frames: std::ptr::null_mut() };
+            if ff::ffi::av_hwdevice_ctx_create(&mut c.device, ff::ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, node.as_ptr(), std::ptr::null_mut(), 0) < 0 { return None; }
+            c.frames = ff::ffi::av_hwframe_ctx_alloc(c.device);
+            if c.frames.is_null() { return None; }
+            let f = (*c.frames).data as *mut ff::ffi::AVHWFramesContext;
+            (*f).format = ff::ffi::AVPixelFormat::AV_PIX_FMT_VAAPI;
+            (*f).sw_format = ff::ffi::AVPixelFormat::AV_PIX_FMT_NV12;
+            ((*f).width, (*f).height, (*f).initial_pool_size) = (w as i32, h as i32, 24);
+            (ff::ffi::av_hwframe_ctx_init(c.frames) >= 0).then_some(c)
+        }
+    }
+    fn send(&self, f: &ff::frame::Video) -> Result<ff::frame::Video> {
+        let mut g = ff::frame::Video::empty();
+        unsafe {
+            let ok = |r: i32| if r < 0 { Err(anyhow!("graphics card: {}", ff::Error::from(r))) } else { Ok(()) };
+            ok(ff::ffi::av_hwframe_get_buffer(self.frames, g.as_mut_ptr(), 0))?;
+            ok(ff::ffi::av_hwframe_transfer_data(g.as_mut_ptr(), f.as_ptr(), 0))?;
+            ok(ff::ffi::av_frame_copy_props(g.as_mut_ptr(), f.as_ptr()))?;
+        }
+        Ok(g)
+    }
+}
+impl Drop for Card { fn drop(&mut self) { unsafe { ff::ffi::av_buffer_unref(&mut self.frames); ff::ffi::av_buffer_unref(&mut self.device); } } }
+/// The encoder of an Intel or AMD card. Drivers differ in what they can do, so simpler settings are tried too.
+fn open_card(name: &'static str, o: &Options, w: u32, h: u32, header: bool) -> Option<(ff::encoder::Video, Card)> {
+    let codec = ff::encoder::find_by_name(name)?;
+    let mut nodes: Vec<PathBuf> = std::fs::read_dir("/dev/dri").ok()?.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("renderD"))).collect();
+    nodes.sort();
+    for node in nodes {
+        for (steady, low) in [(false, false), (true, false), (false, true)] {
+            let Some(card) = Card::open(&node, w, h) else { break };
+            let Ok(mut e) = ff::codec::context::Context::new_with_codec(codec).encoder().video() else { return None };
+            basics(&mut e, o, w, h, header);
+            e.set_format(ff::format::Pixel::VAAPI);
+            unsafe { (*e.as_mut_ptr()).hw_frames_ctx = ff::ffi::av_buffer_ref(card.frames); }
+            let mut d = ff::Dictionary::new();
+            if steady { e.set_bit_rate(0); e.set_max_bit_rate(0); unsafe { (*e.as_mut_ptr()).rc_buffer_size = 0; } d.set("rc_mode", "CQP"); d.set("qp", match o.quality { Quality::Small => "28", Quality::Normal => "23", Quality::High => "19" }); }
+            if low { d.set("low_power", "1"); }
+            if let Ok(e) = e.open_with(d) { return Some((e, card)); }
+        }
+    }
+    None
+}
+fn basics(e: &mut ff::encoder::video::Video, o: &Options, w: u32, h: u32, header: bool) {
+    let rate = bitrate(w, h, o.fps, o);
+    e.set_width(w);
+    e.set_height(h);
+    e.set_time_base(ff::Rational(1, 90000));
+    e.set_frame_rate(Some(ff::Rational((o.fps * 1000.0).round() as i32, 1000)));
+    e.set_gop((o.fps * 2.0).round() as u32);
+    e.set_bit_rate(rate);
+    e.set_max_bit_rate(rate * 2);
+    e.set_colorspace(ff::color::Space::BT709);
+    e.set_color_range(ff::color::Range::MPEG);
+    e.set_color_primaries(ff::color::Primaries::BT709);
+    e.set_color_transfer_characteristic(ff::color::TransferCharacteristic::BT709);
+    unsafe {
+        let c = e.as_mut_ptr();
+        (*c).rc_buffer_size = (rate * 2).min(i32::MAX as usize) as i32;
+        if o.codec == Codec::Hevc { (*c).codec_tag = u32::from_le_bytes(*b"hvc1"); }
+    }
+    if header { e.set_flags(ff::codec::Flags::GLOBAL_HEADER); }
+}
+fn open_encoder(o: &Options, w: u32, h: u32, header: bool) -> Result<(ff::encoder::Video, &'static str, Option<Card>)> {
     let names: &[&'static str] = match (o.codec, o.card) {
-        (Codec::H264, true) => &["h264_nvenc", "libx264", "libopenh264"],
+        (Codec::H264, true) => &["h264_nvenc", "h264_vaapi", "libx264", "libopenh264"],
         (Codec::H264, false) => &["libx264", "libopenh264"],
-        (Codec::Hevc, true) => &["hevc_nvenc", "libx265"],
+        (Codec::Hevc, true) => &["hevc_nvenc", "hevc_vaapi", "libx265"],
         (Codec::Hevc, false) => &["libx265"],
-        (Codec::Av1, true) => &["av1_nvenc", "libsvtav1"],
+        (Codec::Av1, true) => &["av1_nvenc", "av1_vaapi", "libsvtav1"],
         (Codec::Av1, false) => &["libsvtav1"],
     };
-    let rate = bitrate(w, h, o.fps, o);
     let mut last = anyhow!("no encoder");
-    for name in names {
+    // For tests: only this one
+    let only = std::env::var("VIDIEM_ENCODER").ok();
+    for name in names.iter().filter(|n| only.as_ref().is_none_or(|o| o == *n)) {
+        if name.ends_with("vaapi") { if let Some((e, card)) = open_card(name, o, w, h, header) { return Ok((e, name, Some(card))); } last = anyhow!("{name}: not possible here"); continue; }
         let Some(codec) = ff::encoder::find_by_name(name) else { continue };
         let mut e = ff::codec::context::Context::new_with_codec(codec).encoder().video()?;
-        e.set_width(w);
-        e.set_height(h);
+        basics(&mut e, o, w, h, header);
         let nv = codec.video().ok().and_then(|v| v.formats().map(|mut f| f.any(|f| f == ff::format::Pixel::NV12))).unwrap_or(name.contains("nvenc"));
         e.set_format(if nv { ff::format::Pixel::NV12 } else { ff::format::Pixel::YUV420P });
-        e.set_time_base(ff::Rational(1, 90000));
-        e.set_frame_rate(Some(ff::Rational((o.fps * 1000.0).round() as i32, 1000)));
-        e.set_gop((o.fps * 2.0).round() as u32);
-        e.set_bit_rate(rate);
-        e.set_max_bit_rate(rate * 2);
-        e.set_colorspace(ff::color::Space::BT709);
-        e.set_color_range(ff::color::Range::MPEG);
-        e.set_color_primaries(ff::color::Primaries::BT709);
-        e.set_color_transfer_characteristic(ff::color::TransferCharacteristic::BT709);
-        unsafe {
-            let c = e.as_mut_ptr();
-            (*c).rc_buffer_size = (rate * 2).min(i32::MAX as usize) as i32;
-            if o.codec == Codec::Hevc { (*c).codec_tag = u32::from_le_bytes(*b"hvc1"); }
-        }
-        if header { e.set_flags(ff::codec::Flags::GLOBAL_HEADER); }
         let mut d = ff::Dictionary::new();
         if name.contains("nvenc") { d.set("preset", "p5"); d.set("tune", "hq"); d.set("rc", "vbr"); d.set("spatial-aq", "1"); d.set("rc-lookahead", "16"); if *name == "h264_nvenc" { d.set("profile", "high"); } d.set("bf", "2"); }
         if *name == "libx264" || *name == "libx265" { d.set("preset", if o.quality == Quality::High { "medium" } else { "fast" }); if *name == "libx265" { d.set("x265-params", "log-level=none"); } }
         if *name == "libsvtav1" { d.set("preset", "8"); }
-        match e.open_with(d) { Ok(e) => return Ok((e, name)), Err(x) => last = anyhow!("{name}: {x}") }
+        match e.open_with(d) { Ok(e) => return Ok((e, name, None)), Err(x) => last = anyhow!("{name}: {x}") }
     }
     Err(last)
 }
 
 /// A file that is only complete under its real name: until then it is called .part
 struct Part { at: PathBuf, to: PathBuf, done: bool }
+static OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Before the program ends: waits until a stopped export has taken its unfinished file away
+pub fn finish() { let t = Instant::now(); while OPEN.load(Relaxed) > 0 && t.elapsed().as_secs() < 5 { std::thread::sleep(Duration::from_millis(5)); } }
 impl Part { fn finish(mut self) -> Result<()> { std::fs::rename(&self.at, &self.to).with_context(|| format!("cannot write {}", self.to.display()))?; self.done = true; Ok(()) } }
-impl Drop for Part { fn drop(&mut self) { if !self.done { let _ = std::fs::remove_file(&self.at); } } }
+impl Drop for Part { fn drop(&mut self) { if !self.done { let _ = std::fs::remove_file(&self.at); } OPEN.fetch_sub(1, Relaxed); } }
 
 pub struct Done { pub encoder: &'static str, pub seconds: f64 }
 
-/// `progress` gets 0-1. Setting `stop` ends it early with an error and leaves no file.
+/// `progress` gets 0-1; from 0.99 on the file is being finished. Setting `stop` ends it early with an error and leaves no file.
 #[allow(clippy::too_many_arguments)]
 pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Options, to: &Path, extras: Arc<dyn Extras>, stop: Arc<AtomicBool>, progress: impl Fn(f32) + Send) -> Result<Done> {
     crate::media::init();
@@ -177,15 +235,17 @@ pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Op
     if end - from < MIN_CLIP { bail!("the project is empty"); }
     if let Some(s) = p.sources.iter().find(|s| p.clips().any(|c| c.source.as_ref() == Some(&s.id)) && !Path::new(&s.path).exists()) { bail!("missing file: {}", s.path); }
     let part = Part { at: to.with_file_name(format!(".{}.part", to.file_name().unwrap_or_default().to_string_lossy())), to: to.into(), done: false };
+    OPEN.fetch_add(1, Relaxed);
     let kind = match to.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() { Some("m4a") => "ipod", Some("wav") => "wav", Some("mp3") => "mp3", Some("mov") => "mov", Some("mkv") => "matroska", _ => "mp4" };
     let mut out = ff::format::output_as(&part.at, kind).with_context(|| format!("cannot write {}", to.display()))?;
     let header = out.format().flags().contains(ff::format::Flags::GLOBAL_HEADER);
     let (w, h) = size(&p, o.short);
     let mut video = None;
     let mut name = "";
+    let mut card = None;
     if !o.sound_only {
-        let (e, n) = open_encoder(&o, w, h, header)?;
-        name = n;
+        let (e, n, c) = open_encoder(&o, w, h, header)?;
+        (name, card) = (n, c);
         let mut s = out.add_stream(ff::encoder::find(ff::codec::Id::None))?;
         s.set_parameters(&e);
         s.set_time_base(ff::Rational(1, 90000));
@@ -289,7 +349,7 @@ pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Op
                     Ok(f) => {
                         let f = f?;
                         vt = f.pts().unwrap_or(0) as f64 / 90000.0;
-                        let f = if e.format() == ff::format::Pixel::NV12 { f } else {
+                        let f = if let Some(c) = &card { c.send(&f)? } else if e.format() == ff::format::Pixel::NV12 { f } else {
                             let s = match &mut scaler { Some(s) => s, None => scaler.insert(ff::software::scaling::Context::get(ff::format::Pixel::NV12, w, h, e.format(), w, h, ff::software::scaling::Flags::POINT)?) };
                             let mut g = ff::frame::Video::empty();
                             s.run(&f, &mut g)?;
@@ -309,12 +369,14 @@ pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Op
                 }
                 write(e, &mut out, *index, ff::Rational(1, RATE as i32), None)?;
             }
-            if told.elapsed().as_millis() > 60 { told = Instant::now(); progress((if o.sound_only { at } else { vt } / (end - from)).clamp(0.0, 1.0) as f32); }
+            if told.elapsed().as_millis() > 60 { told = Instant::now(); progress((if o.sound_only { at } else { vt } / (end - from)).clamp(0.0, 1.0) as f32 * 0.98); }
         }
         if stop.load(Relaxed) { bail!("stopped"); }
         Ok(())
     });
     result?;
+    // A long file is written once more so that it starts at once on the web
+    progress(0.99);
     out.write_trailer()?;
     drop(out);
     part.finish()?;

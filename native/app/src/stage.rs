@@ -105,6 +105,16 @@ impl App {
                 if ui.selectable_label(self.settings.lines == n, t(name)).clicked() { self.settings.lines = n; let _ = self.settings.save(); }
             });
             if tool(ui, i::CAMERA, t("Save this picture"), false).clicked() { self.snapshot(); }
+            let a = tool(ui, if self.settings.mute || self.settings.volume == 0.0 { i::VOLUME_X } else { i::VOLUME_2 }, t("Loudness while editing"), false);
+            Popup::menu(&a).close_behavior(PopupCloseBehavior::CloseOnClickOutside).width(220.0).show(|ui| {
+                let mut v = self.settings.volume as f64;
+                let r = slide(ui, t("Loudness"), &mut v, 0.0..=1.0, 1.0, 100.0, " %");
+                if r.changed { (self.settings.volume, self.settings.mute) = (v as f32, false); self.loud(); }
+                if switch(ui, t("Mute"), &mut self.settings.mute).changed() { self.loud(); let _ = self.settings.save(); }
+                if r.released { let _ = self.settings.save(); }
+                dim(ui, t("The finished video does not change."));
+            });
+            if full.width() < 640.0 { return; }
             // Loudness of both sides
             let (r, _) = ui.allocate_exact_size(vec2(60.0, 12.0), Sense::hover());
             for (n, v) in self.player.level().into_iter().enumerate() {

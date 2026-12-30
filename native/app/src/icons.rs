@@ -40,6 +40,7 @@ pub const LOCK_OPEN: &str = "\u{e10c}";
 pub const X: &str = "\u{e1b2}";
 pub const CHECK: &str = "\u{e06c}";
 pub const CHEVRON_DOWN: &str = "\u{e06d}";
+pub const CHEVRON_LEFT: &str = "\u{e06e}";
 pub const CHEVRON_RIGHT: &str = "\u{e06f}";
 pub const KEYBOARD: &str = "\u{e284}";
 pub const SETTINGS: &str = "\u{e154}";

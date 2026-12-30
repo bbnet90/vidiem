@@ -29,10 +29,11 @@ impl App {
                 });
                 ui.add_space(8.0);
                 if ui.button(icon_text(i::FOLDER_OPEN, t("Open a project file"))).clicked() { self.post.run(|post| if let Some(f) = rfd::FileDialog::new().add_filter("ViDiem", &["json"]).pick_file() { post.say(Say::Opened(f)); }); }
+                self.gone_list(ui);
                 if self.home.is_empty() { return; }
                 ui.add_space(14.0);
                 head(ui, t("Your projects"));
-                let (mut open, mut gone, mut twin) = (None, None, None);
+                let (mut open, mut gone, mut twin, mut old) = (None, None, None, None);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
                     for (n, k) in self.home.iter().enumerate() {
@@ -48,14 +49,38 @@ impl App {
                         ui.painter().text(pos2(r.left() + 11.0, r.bottom() - 13.0), Align2::LEFT_CENTER, short(k.length), FontId::proportional(11.0), DIM);
                         a.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &k.name));
                         if a.clicked() { open = Some(n); }
-                        a.context_menu(|ui| { if ui.button(t("Duplicate")).clicked() { twin = Some(n); ui.close(); } if ui.button(t("Delete the project")).clicked() { gone = Some(n); ui.close(); } });
+                        a.context_menu(|ui| { let list = files::earlier(&k.id); if !list.is_empty() { ui.menu_button(t("Earlier versions"), |ui| for (at, f) in list { if ui.button(ago(at)).clicked() { old = Some((f, at)); ui.close(); } }); } if ui.button(t("Duplicate")).clicked() { twin = Some(n); ui.close(); } if ui.button(t("Delete the project")).clicked() { gone = Some(n); ui.close(); } });
                     }
                 });
                 dim(ui, t("Right-click a project to duplicate or delete it."));
                 if let Some(n) = open { let f = self.home[n].path.clone(); self.open_file(&f); }
-                if let Some(n) = twin && let Ok(mut p) = files::read(&self.home[n].path) { p.id = vidiem_core::model::new_id(); p.name += " 2"; p.changed = vidiem_core::model::now_ms(); if let Err(e) = files::save(&p) { self.toast(e.to_string(), true); } self.home = files::list(); }
-                if let Some(n) = gone { match files::remove(&self.home[n]) { Ok(()) => { self.home.remove(n); self.toast(t("Moved to the folder \"deleted\" beside the projects."), false); } Err(e) => self.toast(e.to_string(), true) } }
+                if let Some(n) = twin && let Ok(mut p) = files::read(&self.home[n].path) { p.id = vidiem_core::model::new_id(); p.name += " 2"; p.changed = vidiem_core::model::now_ms(); if let Err(e) = files::save(&p) { self.toast(e.to_string(), true); } self.look_home(); }
+                // As a project of its own: the newest state is not touched
+                if let Some((f, at)) = old && let Ok(mut p) = files::read(&f) { p.id = vidiem_core::model::new_id(); p.name = format!("{} ({})", p.name, ago(at)); p.changed = vidiem_core::model::now_ms(); match files::save(&p) { Ok(()) => self.show_project(p), Err(e) => self.toast(e.to_string(), true) } }
+                if let Some(n) = gone { match files::remove(&self.home[n]) { Ok(()) => { self.look_home(); self.toast(t("Deleted. You can bring it back under \"Deleted projects\"."), false); } Err(e) => self.toast(e.to_string(), true) } }
             });
         });
     }
+    /// Deleted projects, and files that cannot be read any more
+    fn gone_list(&mut self, ui: &mut Ui) {
+        if self.gone.is_empty() { return; }
+        let mut back = None;
+        for (n, g) in self.gone.iter().enumerate().filter(|g| g.1.broken) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tf("A project file cannot be read: {0}", &g.name)).color(RED));
+                if !files::earlier(g.path.file_stem().unwrap_or_default().to_str().unwrap_or_default()).is_empty() && ui.button(t("Use the last good version")).clicked() { back = Some(n); }
+            });
+        }
+        let many = self.gone.iter().filter(|g| !g.broken).count();
+        if many > 0 {
+            CollapsingHeader::new(format!("{} ({many})", t("Deleted projects"))).id_salt("gone").show(ui, |ui| for (n, g) in self.gone.iter().enumerate().filter(|g| !g.1.broken) {
+                ui.horizontal(|ui| { if ui.button(t("Bring back")).clicked() { back = Some(n); } ui.label(&g.name); });
+            });
+        }
+        if let Some(n) = back { match files::bring_back(&self.gone[n]) { Ok(()) => self.look_home(), Err(e) => self.toast(format!("{e:#}"), true) } }
+    }
+}
+fn ago(at: f64) -> String {
+    let m = ((vidiem_core::model::now_ms() - at) / 60_000.0).max(0.0) as u64;
+    if m < 60 { tf("{0} min ago", m) } else if m < 48 * 60 { tf("{0} h ago", m / 60) } else { tf("{0} days ago", m / 1440) }
 }

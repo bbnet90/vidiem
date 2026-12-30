@@ -53,7 +53,7 @@ impl Effects {
         let tone = clean_tone(tone);
         let amount = clean_amount(amount);
         let flat = tone.low == 0.0 && tone.mid == 0.0 && tone.high == 0.0;
-        let passthrough = flat && voice == Voice::None;
+        let passthrough = flat && (voice == Voice::None || amount == 0.0);
         let eq = ToneEq::new(tone);
         let proc = VoiceProc::new(voice);
         Self {
@@ -73,7 +73,7 @@ impl Effects {
     pub fn run(&mut self, left: &mut [f32], right: &mut [f32]) {
         let n = left.len().min(right.len());
 
-        if self.amount == 0.0 || self.passthrough {
+        if self.passthrough {
             for i in 0..n {
                 left[i] = finish(clean(left[i]));
                 right[i] = finish(clean(right[i]));
@@ -84,11 +84,12 @@ impl Effects {
                 let dl = clean(left[i]);
                 let dr = clean(right[i]);
                 let (el, er) = self.eq.process(dl, dr);
+                if amt == 0.0 || self.voice == Voice::None { left[i] = finish(el); right[i] = finish(er); continue; }
                 let (wl, wr) = self.proc.process(el, er);
                 let (ol, or) = if amt == 1.0 {
                     (wl, wr)
                 } else {
-                    (dl + amt * (wl - dl), dr + amt * (wr - dr))
+                    (el + amt * (wl - el), er + amt * (wr - er))
                 };
                 left[i] = finish(ol);
                 right[i] = finish(or);
@@ -918,8 +919,17 @@ mod tests {
         let mut l = orig_l.clone();
         let mut r = orig_r.clone();
         fx_zero.run(&mut l, &mut r);
-        assert_eq!(l, orig_l);
-        assert_eq!(r, orig_r);
+        // No voice, but the tone is still heard
+        let mut fx_tone = Effects::new(tone, Voice::None, 1.0);
+        let (mut a, mut b) = (orig_l.clone(), orig_r.clone());
+        fx_tone.run(&mut a, &mut b);
+        assert_eq!(l, a);
+        assert_eq!(r, b);
+        assert_ne!(l, orig_l);
+        let mut fx_off = Effects::new(FLAT, Voice::Hall, 0.0);
+        let (mut a, mut b) = (orig_l.clone(), orig_r.clone());
+        fx_off.run(&mut a, &mut b);
+        assert_eq!((a, b), (orig_l.clone(), orig_r.clone()));
 
         assert!(fx_zero.same(tone, Voice::Hall, 0.0));
         assert!(fx_zero.same(tone, Voice::Hall, -2.0));

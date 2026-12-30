@@ -664,3 +664,38 @@ Titles, a description and tags.	Başlıklar, açıklama ve etiketler.
 Write them	Yaz
 Copied	Kopyalandı
 Sections of the left menu	Sol menünün bölümleri
+Texts, layers and sounds move along with the main track	Yazılar, katmanlar ve sesler ana videoyla birlikte kayar
+Drop it here to lay it over the video	Videonun üstüne koymak için buraya bırak
+Looking through the videos first	Önce videolar inceleniyor
+Finishing the file	Dosya tamamlanıyor
+Saved in {0}	{0} dosyasına kaydedildi
+Save as a file	Dosya olarak kaydet
+Project file	Proje dosyası
+For a backup or another computer. The videos stay where they are.	Yedek ya da başka bir bilgisayar için. Videolar oldukları yerde kalır.
+{0} is empty.	{0} boş bir dosya.
+{0} was not found.	{0} bulunamadı.
+{0} has neither picture nor sound.	{0} dosyasında ne görüntü ne ses var.
+{0} may not be opened: you have no permission.	{0} açılamadı: bu dosya için iznin yok.
+{0} cannot be read. It is damaged, not complete, or not a video, picture or sound.	{0} okunamıyor. Dosya bozuk, eksik ya da video, resim veya ses değil.
+No sound device was found. The video plays without sound.	Ses aygıtı bulunamadı. Video sessiz oynuyor.
+The export is still running	Dışa aktarma sürüyor
+The recording is still running	Kayıt sürüyor
+If you close now, the video is not finished.	Şimdi kapatırsan video yarım kalır.
+If you close now, the recording is lost.	Şimdi kapatırsan kayıt kaybolur.
+Keep exporting	Aktarmaya devam et
+Keep recording	Kayda devam et
+Close anyway	Yine de kapat
+Earlier versions	Önceki sürümler
+Deleted. You can bring it back under "Deleted projects".	Silindi. "Silinen projeler" altından geri alabilirsin.
+A project file cannot be read: {0}	Bir proje dosyası okunamıyor: {0}
+Use the last good version	Son sağlam sürümü kullan
+Deleted projects	Silinen projeler
+Bring back	Geri al
+{0} min ago	{0} dk önce
+{0} h ago	{0} sa önce
+{0} days ago	{0} gün önce
+Loudness while editing	Düzenlerken ses düzeyi
+Loudness	Ses düzeyi
+The finished video does not change.	Bitmiş video değişmez.
+Previous key	Önceki anahtar kare
+{0} layers of the deleted clip went with it. Ctrl+Z brings them back.	Silinen klibin {0} katmanı da onunla gitti. Ctrl+Z geri getirir.

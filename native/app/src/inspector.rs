@@ -92,6 +92,7 @@ impl App {
             let mut small = |ui: &mut Ui, icon: &str, tip: &str, on: bool, can: bool| { let (q, a) = ui.allocate_exact_size(vec2(18.0, 20.0), if can { Sense::click() } else { Sense::hover() }); ui.painter().text(q.center(), Align2::CENTER_CENTER, icon, icon_font(13.0), if !can { LINE } else if on { AMBER } else if a.hovered() { TEXT } else { DIM }); a.widget_info(|| WidgetInfo::labeled(WidgetType::Button, can, format!("{tip}: {name}"))); a.on_hover_text(tip).clicked() };
             if !list.is_empty() && small(ui, i::CHEVRON_RIGHT, t("Next key"), false, list.iter().any(|q| q.at > local + KEY_NEAR)) { press = 2; }
             if small(ui, i::DIAMOND, t(if here.is_some() { "Delete key" } else { "Add a key here" }), here.is_some(), inside) { press = 1; }
+            if !list.is_empty() && small(ui, i::CHEVRON_LEFT, t("Previous key"), false, list.iter().any(|q| q.at < local - KEY_NEAR)) { press = 3; }
         });
         if r.changed { let ids = self.sel.clone(); self.edit(Some(name), |p| for id in &ids { p.set_value(id, k, time, v); }); }
         if r.released { self.stop_run(); }
@@ -99,6 +100,7 @@ impl App {
         match press {
             1 => { let at = local.clamp(0.0, c.duration); if here.is_some() { self.edit(None, |p| p.remove_key(&id, k, at)); } else { self.edit(None, |p| p.set_key(&id, k, at, v, None)); } }
             2 => if let Some(q) = list.iter().find(|q| q.at > local + KEY_NEAR) { self.seek(c.start + q.at); },
+            3 => if let Some(q) = list.iter().rev().find(|q| q.at < local - KEY_NEAR) { self.seek(c.start + q.at); },
             _ => {}
         }
         if let Some(n) = here.filter(|n| *n > 0) {

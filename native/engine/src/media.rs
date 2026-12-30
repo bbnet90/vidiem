@@ -49,7 +49,7 @@ pub fn probe(path: &Path) -> Result<Source> {
         let rate = v.avg_frame_rate();
         s.kind = if still { SourceKind::Image } else { SourceKind::Video };
         if !still {
-            s.fps = if rate.denominator() > 0 { f64::from(rate) } else { 30.0 };
+            s.fps = if rate.denominator() > 0 && rate.numerator() > 0 { f64::from(rate) } else { 30.0 };
             s.duration = if v.duration() > 0 { seconds(v.duration(), v.time_base()) } else { length };
             if s.duration <= 0.0 { bail!("{}: unknown length", s.name); }
         }

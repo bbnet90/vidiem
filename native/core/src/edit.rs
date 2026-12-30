@@ -453,6 +453,11 @@ impl Project {
         still.filter.clone_from(&c.filter);
         still.areas.clone_from(&c.areas);
         still.effects.clone_from(&c.effects);
+        still.tone.clone_from(&c.tone);
+        still.chroma.clone_from(&c.chroma);
+        (still.blend, still.blur_back, still.opacity) = (c.blend, c.blur_back, c.opacity);
+        // What moves is held where it is at this moment
+        for &k in c.keys.keys().filter(|k| **k != KeyProperty::Volume) { still.set_plain(k, c.value(k, at)); }
         let made = still.id.clone();
         let (t, _) = self.find(id)?;
         if self.tracks[t].locked { return None; }
@@ -468,6 +473,119 @@ impl Project {
         Some(made)
     }
 
+    /// After a change of the main track: what lies on the other tracks goes with the moment of the main track where it began.
+    /// `old` is the project before the change. What the change moved itself stays as it is.
+    /// Gives how many layers went away together with their clip, captions not counted.
+    pub fn follow(&mut self, old: &Project) -> usize {
+        if !self.magnet || !old.magnet || !self.link { return 0; }
+        fn main(p: &Project) -> Option<&Track> { p.tracks.iter().find(|t| t.kind == TrackKind::Main) }
+        let (Some(was), Some(is)) = (main(old), main(self)) else { return 0 };
+        let same = |a: &Clip, b: &Clip| a.id == b.id && a.start == b.start && a.duration == b.duration && a.input == b.input && a.speed == b.speed && a.reverse == b.reverse && a.curve == b.curve;
+        if was.clips.is_empty() || was.clips.len() == is.clips.len() && was.clips.iter().zip(&is.clips).all(|(a, b)| same(a, b)) { return 0; }
+        let (was, is) = (was.clips.clone(), is.clips.clone());
+        let mut segs = stretches(&was, &is);
+        segs.sort_by(|a, b| a.from.total_cmp(&b.from));
+        let ordered = segs.windows(2).all(|w| w[0].to_from <= w[1].to_from + EPS);
+        let (old_end, new_end) = (was.last().map_or(0.0, Clip::end), is.last().map_or(0.0, Clip::end));
+        let first_end = was[0].end();
+        // Taken from the main track to another one: what belongs to it stays where it is
+        let lifted: HashSet<Id> = was.iter().filter(|c| !is.iter().any(|n| n.id == c.id) && self.clip(&c.id).is_some()).map(|c| c.id.clone()).collect();
+        let starts: HashMap<&Id, f64> = old.tracks.iter().filter(|t| t.kind != TrackKind::Main).flat_map(|t| &t.clips).map(|c| (&c.id, c.start)).collect();
+        let mut moves: Vec<(usize, Id, Vec<Clip>)> = vec![];
+        let mut lost = 0;
+        for (i, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.kind != TrackKind::Main && !t.locked) {
+            for c in &t.clips {
+                let (a, b) = (c.start, c.end());
+                if starts.get(&c.id) != Some(&a) || a >= old_end - EPS { continue; }
+                let owner = was.iter().find(|m| m.start <= a + TOUCH && m.end() >= b - TOUCH);
+                // The sound that was taken out of this very clip
+                let twin = c.kind == ClipKind::Audio && owner.is_some_and(|o| o.source == c.source && o.speed == c.speed && o.reverse == c.reverse && o.curve == c.curve && (o.source_time(a) - c.source_time(a)).abs() < 0.1);
+                // Music under everything stays at the beginning; in a new order only what lies over a single clip goes along
+                if c.kind == ClipKind::Audio && !twin && a < EPS && (b > first_end + TOUCH || b >= old_end * 0.7) || owner.is_none() && !ordered { continue; }
+                let mine: Vec<&Stretch> = segs.iter().filter(|s| owner.is_none_or(|o| s.of == &o.id)).collect();
+                if let Some(o) = owner && mine.is_empty() {
+                    if lifted.contains(&o.id) { continue; }
+                    if !c.caption && !twin { lost += 1; }
+                    moves.push((i, c.id.clone(), vec![]));
+                    continue;
+                }
+                // Parts of it that are still there: from, to, and both on the new main track. What still touches is one part.
+                let mut parts: Vec<(f64, f64, f64, f64)> = vec![];
+                for s in &mine {
+                    let (x, y) = (a.max(s.from), b.min(s.to));
+                    if y - x < TOUCH { continue; }
+                    let (tx, ty) = (s.at(x), s.at(y));
+                    match parts.last_mut() { Some(l) if (l.3 - tx).abs() < TOUCH => (l.1, l.3) = (y, ty), _ => parts.push((x, y, tx, ty)) }
+                }
+                let bent = mine.iter().any(|s| s.bent);
+                let new: Vec<Clip> = if c.caption || twin && !bent {
+                    // A short rest would only flash: the caption stays whole at its larger part
+                    let most = parts.iter().map(|p| p.1 - p.0).fold(0.0, f64::max);
+                    let many = parts.len();
+                    if c.caption { parts.retain(|p| p.1 - p.0 >= most - EPS || p.1 - p.0 >= 0.5 && (p.1 - p.0) * 4.0 >= most); }
+                    let whole = many > 1 && parts.len() == 1;
+                    parts.iter().filter(|p| p.1 - p.0 >= MIN_CLIP - EPS).enumerate().map(|(n, &(x, y, tx, ty))| {
+                        let mut q = c.clone();
+                        if !whole {
+                            if x - a >= MIN_CLIP && let Some(r) = cut(&mut q, x) { q = r; }
+                            if q.end() - y >= MIN_CLIP { cut(&mut q, y); }
+                        }
+                        q.id = if n == 0 { c.id.clone() } else { new_id() };
+                        let length = (ty - tx).max(MIN_CLIP);
+                        let ratio = length / q.duration;
+                        if (ratio - 1.0).abs() > 1e-3 {
+                            for k in q.keys.values_mut().flatten() { k.at = round(k.at * ratio); }
+                            for w in &mut q.words { w.at = round(w.at * ratio); w.end = round(w.end * ratio); }
+                            if twin { q.speed /= ratio; }
+                            q.duration = round(length);
+                            q.limit_fades();
+                        }
+                        q.start = round(tx);
+                        q
+                    }).collect()
+                } else {
+                    let to = if let Some(p) = parts.first() { p.2 }
+                        else if let Some(s) = mine.iter().find(|s| s.from >= a - TOUCH) { s.to_from }
+                        // The end of its clip was cut off: it moves back so that it still lies over that clip
+                        else if let Some(s) = mine.last().filter(|_| owner.is_some()) { (s.to_to - c.duration).max(s.to_from) }
+                        else { new_end };
+                    vec![Clip { start: round(to.max(0.0)), ..c.clone() }]
+                };
+                if new.len() != 1 || new[0].start != a || new[0].duration != c.duration { moves.push((i, c.id.clone(), new)); }
+            }
+        }
+        if self.markers == old.markers {
+            self.markers.retain_mut(|m| {
+                if m.at >= old_end - EPS { m.at = round(m.at - old_end + new_end); return true; }
+                if was.iter().any(|c| lifted.contains(&c.id) && m.at >= c.start - EPS && m.at < c.end() - EPS) { return true; }
+                let Some(s) = segs.iter().find(|s| m.at >= s.from - EPS && m.at < s.to - EPS) else { return false };
+                m.at = round(s.at(m.at));
+                true
+            });
+            self.markers.sort_by(|a, b| a.at.total_cmp(&b.at));
+        }
+        if moves.is_empty() { return lost; }
+        let gone: HashSet<&Id> = moves.iter().map(|m| &m.1).collect();
+        let names: Vec<Id> = self.tracks.iter().map(|t| t.id.clone()).collect();
+        for t in &mut self.tracks { t.clips.retain(|c| !gone.contains(&c.id)); }
+        let mut list: Vec<(usize, Clip)> = moves.into_iter().flat_map(|(i, _, l)| l.into_iter().map(move |c| (i, c))).collect();
+        list.sort_by(|a, b| a.1.start.total_cmp(&b.1.start));
+        for (i, mut c) in list {
+            let i = self.tracks.iter().position(|t| t.id == names[i]).unwrap_or(0);
+            if c.caption {
+                // Two captions can touch after rounding: the later one gives way
+                let end = self.tracks[i].clips.iter().filter(|x| x.start <= c.start + EPS).map(Clip::end).fold(0.0, f64::max);
+                let over = end - c.start;
+                if over > EPS && over < 0.25 && c.duration - over >= MIN_CLIP { c.start = round(end); c.duration = round(c.duration - over); c.limit_fades(); }
+            }
+            let k = self.tracks[i].kind;
+            self.place(c, k, Some(i));
+        }
+        for t in 0..self.tracks.len() { self.limit_transitions(t); }
+        self.drop_empty();
+        lost
+    }
+
     /// Places that clips and the playhead stick to, in order
     pub fn snap_points(&self, except: &[Id], playhead: Option<f64>) -> Vec<f64> {
         let mut v = vec![0.0];
@@ -478,6 +596,38 @@ impl Project {
         v.dedup_by(|a, b| (*a - *b).abs() < EPS);
         v
     }
+}
+/// A stretch of the old main track that is still there, and where it is now
+struct Stretch<'a> { of: &'a Id, a: &'a Clip, b: &'a Clip, from: f64, to: f64, to_from: f64, to_to: f64, /** With a speed curve: found through the time of the file */ bent: bool }
+fn moment(c: &Clip, s: f64) -> f64 { if c.reverse { c.start + c.lasts(s, c.output()) } else { c.start + c.lasts(c.input, s) } }
+impl Stretch<'_> {
+    fn at(&self, t: f64) -> f64 {
+        if self.bent { return moment(self.b, self.a.source_time(t.clamp(self.from, self.to))).clamp(self.to_from, self.to_to); }
+        self.to_from + (t - self.from) / (self.to - self.from).max(1e-9) * (self.to_to - self.to_from)
+    }
+}
+fn stretches<'a>(was: &'a [Clip], is: &'a [Clip]) -> Vec<Stretch<'a>> {
+    let known: HashSet<&Id> = was.iter().map(|c| &c.id).collect();
+    let mut out = vec![];
+    for c in was {
+        // The rest of a clip that was split has a new name
+        let same = is.iter().filter(|n| n.id == c.id).chain(is.iter().filter(|n| !known.contains(&n.id) && n.source == c.source && n.kind == c.kind));
+        let mut covered: Vec<(f64, f64)> = vec![];
+        for n in same {
+            let (lo, hi) = if c.moves() { (c.input.max(n.input), c.output().min(n.output())) }
+                else if n.id == c.id { (0.0, c.duration.min(n.duration)) }
+                else { let lo = (n.start - c.start).max(0.0); (lo, c.duration.min(n.end() - c.start)) };
+            // A copy shows the same moments again: the first one counts
+            if hi - lo < EPS || covered.iter().any(|x| lo < x.1 - 0.01 && hi > x.0 + 0.01) { continue; }
+            covered.push((lo, hi));
+            // Turned round: the clip still lies where it lay
+            if c.moves() && c.reverse != n.reverse { out.push(Stretch { of: &c.id, a: c, b: n, from: c.start, to: c.end(), to_from: n.start, to_to: n.end(), bent: false }); continue; }
+            let place = |x: &Clip, s: f64| if x.moves() { moment(x, s) } else if n.id == c.id { x.start + s } else { c.start + s };
+            let (a, b) = if c.moves() && c.reverse { (hi, lo) } else { (lo, hi) };
+            out.push(Stretch { of: &c.id, a: c, b: n, from: place(c, a), to: place(c, b), to_from: place(n, a), to_to: place(n, b), bent: c.moves() && !(c.curve.is_empty() && n.curve.is_empty()) });
+        }
+    }
+    out
 }
 /// The nearest point within reach
 pub fn snap(t: f64, points: &[f64], reach: f64) -> Option<f64> {
@@ -576,6 +726,122 @@ mod tests {
         let mut title = Clip { caption: false, duration: 4.0, text: Some(TextStyle { content: "a b c".into(), highlight: Some("#ffffff".into()), ..Default::default() }), ..c.clone() };
         let right = cut(&mut title, 2.0).unwrap();
         assert_eq!((text(&title), title.words.len(), right.words.len()), ("a b c".into(), 3, 3));
+    }
+    /// Three clips of 10 s, a caption, a title, a sound and music under everything
+    fn dressed() -> (Project, Vec<Id>) {
+        let (mut p, main) = with(3);
+        let s = Source { kind: SourceKind::Audio, ..video(60.0) };
+        p.sources.push(s.clone());
+        let mut put = |c: Clip, at: f64, d: f64| { let c = Clip { duration: d, ..c }; let id = c.id.clone(); assert!(p.add_clip(c, None, at)); id };
+        let text = |caption: bool| Clip { text: Some(TextStyle { content: "one two three four".into(), ..Default::default() }), caption, ..Clip::new(ClipKind::Text, None) };
+        let ids = vec![main[0].clone(), main[1].clone(), main[2].clone(), put(text(true), 12.0, 4.0), put(text(false), 22.0, 3.0), put(Clip::new(ClipKind::Audio, Some(&s)), 0.0, 30.0), put(Clip::new(ClipKind::Audio, Some(&s)), 25.0, 2.0)];
+        (p, ids)
+    }
+    fn start(p: &Project, id: &str) -> f64 { p.clip(id).unwrap().start }
+    fn change(p: &mut Project, f: impl FnOnce(&mut Project)) { let old = p.clone(); f(p); p.follow(&old); rules(p); }
+    fn rules(p: &Project) { for t in &p.tracks { for w in t.clips.windows(2) { assert!(w[0].end() <= w[1].start + 1e-3, "clips overlap: {} {}", w[0].end(), w[1].start); } } }
+    #[test] fn others_follow_a_deleted_clip() {
+        let (mut p, id) = dressed();
+        p.markers.push(Marker { at: 23.0, name: String::new() });
+        change(&mut p, |p| { p.delete(&id[..1]); });
+        near(start(&p, &id[3]), 2.0); near(start(&p, &id[4]), 12.0); near(start(&p, &id[6]), 15.0); near(start(&p, &id[5]), 0.0); near(p.markers[0].at, 13.0);
+        change(&mut p, |p| { p.delete(&id[1..2]); });
+        assert!(p.clip(&id[3]).is_none(), "the caption of a deleted clip goes too");
+        near(start(&p, &id[4]), 2.0);
+    }
+    #[test] fn others_follow_a_trim_and_come_back() {
+        let (p, id) = dressed();
+        for (edge, at, want) in [(Edge::Start, 13.0, 9.0 + 1.0), (Edge::End, 14.0, 12.0), (Edge::Start, 11.0, 11.0)] {
+            let mut q = p.clone();
+            change(&mut q, |q| { q.trim(&id[1], edge, at); });
+            near(start(&q, &id[3]), if edge == Edge::Start && at == 13.0 { 10.0 } else { want });
+            let c = q.clip(&id[3]).unwrap();
+            near(c.duration, match (edge, at as i32) { (Edge::Start, 13) => 3.0, (Edge::End, _) => 2.0, _ => 4.0 });
+            assert_eq!(c.words.len().min(1) * c.text.as_ref().unwrap().content.split(' ').count(), c.words.len());
+            near(start(&q, &id[4]), match (edge, at as i32) { (Edge::Start, 13) => 19.0, (Edge::End, _) => 16.0, _ => 21.0 });
+        }
+    }
+    #[test] fn others_follow_order_speed_and_new_clips() {
+        let (p, id) = dressed();
+        let mut q = p.clone();
+        change(&mut q, |q| { q.move_clips(&id[1..2], 15.0, &Target::Same); });
+        near(start(&q, &id[3]), 22.0); near(start(&q, &id[4]), 12.0); near(start(&q, &id[5]), 0.0);
+        let mut q = p.clone();
+        change(&mut q, |q| { q.retime(&id[1], |c| c.speed = 2.0); });
+        near(start(&q, &id[3]), 11.0); near(q.clip(&id[3]).unwrap().duration, 2.0); near(start(&q, &id[4]), 17.0);
+        let mut q = p.clone();
+        change(&mut q, |q| { q.split(None, 14.0); });
+        near(start(&q, &id[3]), 12.0); near(start(&q, &id[4]), 22.0);
+        let mut q = p.clone();
+        change(&mut q, |q| { let s = q.sources[0].clone(); q.add_clip(Clip::new(ClipKind::Video, Some(&s)), None, 0.0); });
+        near(start(&q, &id[3]), 22.0); near(start(&q, &id[5]), 0.0);
+        let mut q = p.clone();
+        change(&mut q, |q| { q.cut_out(5.0, 8.0); });
+        near(start(&q, &id[3]), 9.0); near(start(&q, &id[4]), 19.0);
+        let mut q = p.clone();
+        change(&mut q, |q| { q.duplicate(&id[1..2]); });
+        near(start(&q, &id[3]), 12.0); near(start(&q, &id[4]), 32.0);
+        let mut q = p.clone(); q.link = false;
+        change(&mut q, |q| { q.delete(&id[..1]); });
+        near(start(&q, &id[3]), 12.0);
+    }
+    fn captions(p: &Project) -> Vec<(f64, f64)> { let mut v: Vec<_> = p.clips().filter(|c| c.caption).map(|c| (c.start, c.end())).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); v }
+    fn close(a: &[(f64, f64)], b: &[(f64, f64)]) { assert!(a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.0 - b.0).abs() < 2e-3 && (a.1 - b.1).abs() < 2e-3), "{a:?} is not {b:?}"); }
+    #[test] fn a_new_clip_inside_a_caption_does_not_stretch_it() {
+        let (mut p, id) = dressed();
+        p.clip_mut(&id[3]).unwrap().start = 8.0;
+        let mut q = p.clone();
+        change(&mut q, |q| { let s = q.sources[0].clone(); q.add_clip(Clip::new(ClipKind::Video, Some(&s)), None, 10.0); });
+        close(&captions(&q), &[(8.0, 10.0), (20.0, 22.0)]);
+        // Only a moment behind the cut: it stays whole
+        p.clip_mut(&id[3]).unwrap().start = 6.01;
+        change(&mut p, |q| { let s = q.sources[0].clone(); q.add_clip(Clip::new(ClipKind::Video, Some(&s)), None, 10.0); });
+        assert_eq!(captions(&p).len(), 1); assert!(p.clip(&id[3]).unwrap().end() < 10.1);
+    }
+    #[test] fn a_little_before_the_cut_still_belongs_to_its_clip() {
+        let (mut p, id) = dressed();
+        p.clip_mut(&id[3]).unwrap().start = 9.99;
+        change(&mut p, |q| { q.move_clips(&id[1..2], -10.0, &Target::Same); });
+        near(start(&p, &id[1]), 0.0); assert!(start(&p, &id[3]) < 0.02);
+    }
+    #[test] fn lifted_clips_leave_everything_in_place() {
+        let (mut p, id) = dressed();
+        change(&mut p, |q| { q.move_clips(&id[..2], 0.0, &Target::NewAbove); });
+        near(start(&p, &id[0]), 0.0); near(start(&p, &id[1]), 10.0); near(start(&p, &id[3]), 12.0); near(start(&p, &id[4]), 2.0);
+    }
+    #[test] fn layers_of_a_deleted_clip_go_with_it() {
+        let (mut p, id) = dressed();
+        p.markers = [2.0, 10.0, 22.0].map(|at| Marker { at, name: format!("{at}") }).into();
+        let old = p.clone();
+        p.delete(&id[2..3]);
+        assert_eq!(p.follow(&old), 2);
+        assert!(p.clip(&id[4]).is_none() && p.clip(&id[5]).is_some());
+        assert_eq!(p.markers.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["2", "10"]);
+    }
+    #[test] fn a_speed_curve_moves_by_the_time_of_the_file() {
+        let (mut p, id) = dressed();
+        change(&mut p, |p| { p.retime(&id[1], |c| c.curve = vec![SpeedPoint { at: 0.0, speed: 0.5 }, SpeedPoint { at: 60.0, speed: 0.5 }]); });
+        let c = p.clip(&id[1]).unwrap().clone();
+        near(start(&p, &id[3]), moment(&c, 2.0));
+    }
+    #[test] fn sound_taken_out_of_a_clip_stays_in_time() {
+        let (mut p, id) = with(2);
+        for s in &mut p.sources { s.has_audio = true; }
+        let a = p.detach_audio(&id[1]).unwrap();
+        for f in [(|p: &mut Project, id: &Id| { p.trim(id, Edge::Start, 13.0); }) as fn(&mut Project, &Id), |p, id| { p.retime(id, |c| c.speed = 2.0); }, |p, id| { p.trim(id, Edge::End, 16.0); }] {
+            let mut q = p.clone();
+            change(&mut q, |q| f(q, &id[1]));
+            let (v, a) = (q.clip(&id[1]).unwrap(), q.clip(&a).unwrap());
+            near(a.start, v.start); near(a.duration, v.duration); near(a.source_time(a.start + 1.0), v.source_time(v.start + 1.0));
+        }
+    }
+    #[test] fn a_frozen_picture_keeps_the_look() {
+        let (mut p, id) = with(1);
+        p.update(&id, |c| { c.opacity = 0.5; c.blend = Blend::Screen; c.chroma = Some(ChromaKey { colour: "#00ff00".into(), tolerance: 0.3, softness: 0.1 }); });
+        p.set_key(&id[0], KeyProperty::Scale, 0.0, 1.0, None); p.set_key(&id[0], KeyProperty::Scale, 10.0, 3.0, None);
+        let f = p.freeze(&id[0], 5.0, Source { kind: SourceKind::Image, ..video(0.0) }, 2.0).unwrap();
+        let c = p.clip(&f).unwrap();
+        near(c.opacity, 0.5); near(c.transform.scale, 2.0); assert!(c.chroma.is_some() && c.blend == Blend::Screen);
     }
     #[test] fn main_track_closes_gaps() {
         let (mut p, ids) = with(3);

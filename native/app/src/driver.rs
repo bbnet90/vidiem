@@ -18,6 +18,13 @@ impl App {
                 "key" => if let Some(key) = Key::from_name(rest) { ctx.input_mut(|i| i.events.push(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::COMMAND })); },
                 "help" => self.help = !self.help,
                 "import" => self.import(vec![rest.into()], None),
+                // add FILE: to the end of the timeline
+                "add" => { let d = self.p.duration(); self.import(vec![rest.into()], Some((d, None))); }
+                "play" => self.play(rest.parse().unwrap_or(1.0)),
+                "close" => ctx.send_viewport_cmd(ViewportCommand::Close),
+                "stop" => self.player.stop(),
+                "seek" => self.seek(rest.parse().unwrap_or(0.0)),
+                "home" => self.go_home(),
                 "fresh" => { let v: Vec<u32> = rest.split(' ').filter_map(|x| x.parse().ok()).collect(); self.fresh(v[0], v[1]); }
                 "ratio" => { let v: Vec<u32> = rest.split(' ').filter_map(|x| x.parse().ok()).collect(); self.edit(None, |p| { (p.width, p.height) = (v[0], v[1]); }); }
                 "follow" => { let ids = self.p.clips().map(|c| c.id.clone()).collect(); self.follow(ids); }

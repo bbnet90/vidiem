@@ -72,7 +72,9 @@ impl Preview {
             }
         }
         // Standing still, a closed reader costs only its next start
-        self.live.readers.retain(|_, r| r.1.used.elapsed() < Duration::from_secs(4));
+        // While playing, what was passed is not needed again
+        let most = Duration::from_millis(if rate == 0.0 { 4000 } else { 300 });
+        self.live.readers.retain(|_, r| r.1.used.elapsed() < most);
         (self.compositor.draw(&self.items, w, h, colour(&p.background), time), self.live.exact)
     }
     pub fn take_failed(&mut self) -> Vec<String> { std::mem::take(&mut self.live.failed) }
