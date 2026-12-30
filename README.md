@@ -1,3 +1,5 @@
+**English** | [Türkçe](README.tr.md)
+
 # ViDiem
 
 A video editor for Linux that works on your own computer. No account, no upload, no server.
