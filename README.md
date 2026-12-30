@@ -5,6 +5,8 @@
 A video editor for Linux that works on your own computer. No account, no upload, no server.
 Written in Rust; the graphics card draws everything. It is still young: please [report](https://github.com/bbnet90/vidiem/issues) what does not work.
 
+![A film with a title, captions, transitions and music on the timeline](docs/images/timeline.jpg)
+
 ## What it does
 
 - **Timeline:** a main track that closes its gaps, tracks above it for pictures and text, tracks below it for sound. Split, trim, snap, group, markers, undo.
@@ -20,6 +22,12 @@ Written in Rust; the graphics card draws everything. It is still young: please [
 - English and Turkish.
 
 Your videos are never changed or copied into the project.
+
+| | |
+|---|---|
+| ![Transitions, with moving captions in the picture](docs/images/transitions.jpg) | ![Filters](docs/images/filters.jpg) |
+
+The film in the pictures is the trailer of [Big Buck Bunny](https://peach.blender.org), © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
 ## Install
 
@@ -41,6 +49,8 @@ No password is needed; it is installed for your user only. Open **ViDiem** from 
 Tried on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and 45, Arch and openSUSE Leap 16; with real graphics cards only on Fedora (NVIDIA and Intel). AMD cards are not tried yet.
 
 **Remove:** delete `~/.local/lib/vidiem`, `~/.local/bin/vidiem`, `~/.local/share/applications/io.github.bbnet90.ViDiem.desktop` and `~/.local/share/icons/hicolor/scalable/apps/io.github.bbnet90.ViDiem.svg`. Your projects, recordings, speech models and settings (with your OpenRouter key, if you gave one) are in `~/.local/share/vidiem`; delete that folder only if you want to lose them too.
+
+**With [Command Center](https://github.com/bbnet90/command-center):** `command-center add vidiem`, then open ViDiem there. It asks before it downloads.
 
 ### Build it yourself
 

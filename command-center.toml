@@ -1,0 +1,12 @@
+# Tells Command Center how to show and open ViDiem. This one file is the whole connection.
+manifest_version = 1
+
+[module]
+id = "vidiem"
+title = "ViDiem"
+version = "0.6.1"
+
+[commands]
+panel = ["python", "native/package/command_center.py", "panel"]
+open = ["python", "native/package/command_center.py"]
+timeout = 5

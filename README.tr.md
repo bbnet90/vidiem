@@ -5,6 +5,8 @@
 Linux için, tamamen kendi bilgisayarında çalışan bir video düzenleyici. Hesap yok, yükleme yok, sunucu yok.
 Rust ile yazıldı; bütün çizimi ekran kartı yapar. Henüz çok yeni: çalışmayan bir şey görürsen lütfen [bildir](https://github.com/bbnet90/vidiem/issues).
 
+![Zaman çizelgesinde başlık, altyazı, geçiş ve müzik olan bir film](docs/images/timeline.jpg)
+
 ## Neler yapabilir?
 
 - **Zaman çizelgesi:** boşluklarını kendisi kapatan bir ana iz, üstünde görüntü ve yazı izleri, altında ses izleri. Bölme, kırpma, yapışma, gruplama, işaretçiler, geri alma.
@@ -20,6 +22,12 @@ Rust ile yazıldı; bütün çizimi ekran kartı yapar. Henüz çok yeni: çalı
 - Türkçe ve İngilizce.
 
 Videoların hiçbir zaman değiştirilmez ve projenin içine kopyalanmaz.
+
+| | |
+|---|---|
+| ![Geçişler ve görüntüde hareketli altyazı](docs/images/transitions.jpg) | ![Filtreler](docs/images/filters.jpg) |
+
+Resimlerdeki film, [Big Buck Bunny](https://peach.blender.org) fragmanıdır, © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
 ## Kurulum
 
@@ -41,6 +49,8 @@ Parola gerekmez; yalnızca senin kullanıcın için kurulur. Uygulama menüsünd
 Ubuntu 22.04 ve 24.04, Debian 12, Fedora 43 ve 45, Arch ve openSUSE Leap 16 üzerinde denendi; gerçek ekran kartıyla yalnızca Fedora'da (NVIDIA ve Intel). AMD kartları henüz denenmedi.
 
 **Kaldırma:** `~/.local/lib/vidiem`, `~/.local/bin/vidiem`, `~/.local/share/applications/io.github.bbnet90.ViDiem.desktop` ve `~/.local/share/icons/hicolor/scalable/apps/io.github.bbnet90.ViDiem.svg` öğelerini sil. Projelerin, kayıtların, konuşma modellerin ve ayarların (verdiysen OpenRouter anahtarınla birlikte) `~/.local/share/vidiem` içindedir; bu klasörü yalnızca onları da kaybetmek istiyorsan sil.
+
+**[Command Center](https://github.com/bbnet90/command-center) ile:** `command-center add vidiem` yaz, sonra ViDiem'i oradan aç. İndirmeden önce sorar.
 
 ### Kendin derle
 
