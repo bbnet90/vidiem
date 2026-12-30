@@ -115,7 +115,7 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
                     if !vain { break (w, Job::Ahead(f.until + 1e-3)); }
                 }
                 // It was tried and there is nothing better: nobody has to wait for it any longer
-                if vain && s.vain != Some(w.time.to_bits()) { s.vain = Some(w.time.to_bits()); s.came += 1; shared.come.notify_all(); (shared.ready)(); }
+                if vain && s.vain != Some(w.time.to_bits()) { s.vain = Some(w.time.to_bits()); s.came += 1; shared.come.notify_all(); parking_lot::MutexGuard::unlocked(&mut s, || (shared.ready)()); continue; }
                 let room = USED.load(Relaxed) + size < *MEMORY;
                 if vain {
                 } else if w.speed > 0.0 && room {
@@ -154,6 +154,7 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
             }
             Job::Back(t) => {
                 // From a key picture forwards, keeping only the last few before the wanted one
+                v.skim(false);
                 let many = ((*MEMORY / 4 / size.max(1)) as f64).clamp(4.0, 48.0);
                 let from = (t - many / fps).max(0.0);
                 let mut list: Vec<Frame> = vec![];
@@ -163,6 +164,8 @@ fn work(shared: &Shared, path: &str) -> anyhow::Result<()> {
                     if let Some(l) = list.last_mut() { l.until = g.time; }
                     let done = g.time + 0.5 / fps >= t;
                     list.push(g);
+                    // The size is only known now: large pictures get fewer places
+                    if list.len() as u64 > (*MEMORY / 4 / size.max(1)).clamp(4, 48) + 2 { list.remove(0); }
                     if done || shared.state.lock().closed { break; }
                     f = v.next()?;
                 }

@@ -16,7 +16,7 @@ const EDGE: f32 = 7.0;
 pub enum Drag {
     Scrub,
     Move { ids: Vec<Id>, main: Id, from: Pos2, moved: bool, delta: f64, target: Target },
-    Trim { id: Id, edge: Edge, base: Arc<Project> },
+    Trim { id: Id, edge: Edge, base: Arc<Project>, last: f64 },
     Fade { id: Id, start: bool },
     Slip { id: Id, last: f64 },
     Volume { id: Id },
@@ -173,7 +173,7 @@ impl App {
                     let locked = self.p.find(&id).is_some_and(|(t, _)| self.p.tracks[t].locked);
                     if ctrl || shift { if let Some(n) = self.sel.iter().position(|s| *s == id) { self.sel.remove(n); } else { self.sel.push(id.clone()); } } else if !self.sel.contains(&id) { self.sel = vec![id.clone()]; self.fit_side(); }
                     if locked { None } else if let Some(x) = self.near_bridge(body, rows, p) { Some(Drag::Bridge { id: x }) }
-                    else if let Some(edge) = self.near_edge(&id, r, p) { Some(Drag::Trim { id, edge, base: self.p.clone() }) }
+                    else if let Some(edge) = self.near_edge(&id, r, p) { Some(Drag::Trim { id, edge, base: self.p.clone(), last: f64::NAN }) }
                     else if let Some(start) = self.near_fade(&id, r, p) { Some(Drag::Fade { id, start }) }
                     else if self.near_volume(&id, r, p) { Some(Drag::Volume { id }) }
                     else if alt { Some(Drag::Slip { id, last: at }) }
@@ -195,15 +195,18 @@ impl App {
                 if !*moved && p.distance(*from) > 4.0 { *moved = true; }
                 if *moved { self.moving(body, rows, p, ids, main, *from, delta, target); ui.ctx().set_cursor_icon(CursorIcon::Grabbing); }
             }
-            Drag::Trim { id, edge, base } => {
+            Drag::Trim { id, edge, base, last } => {
                 let line = self.time();
                 let points = base.snap_points(std::slice::from_ref(id), Some(line));
                 let to = self.snapped(at, &points);
+                if to != *last {
+                *last = to;
                 let mut q = (**base).clone();
                 q.trim(id, *edge, to);
                 q.follow(base);
                 // Also when it is back at its old place
                 if q.clip(id).map(|c| (c.start, c.duration, c.input)) != self.p.clip(id).map(|c| (c.start, c.duration, c.input)) { self.put(Some("trim"), q); }
+                }
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
             Drag::Fade { id, start } => { let start = *start; let pad = 12.0 / self.view.zoom as f64; self.edit(Some("fade"), |p| p.update(&[id.clone()], |c| { if start { c.fade_in = round((at - c.start - pad).clamp(0.0, (c.duration - c.fade_out).max(0.0))); } else { c.fade_out = round((c.end() - at - pad).clamp(0.0, (c.duration - c.fade_in).max(0.0))); } })); }
@@ -218,8 +221,9 @@ impl App {
             Drag::Box { from, before } => {
                 let b = Rect::from_two_pos(*from - vec2(self.view.x, self.view.y), p);
                 let mut s = before.clone();
+                let known: std::collections::HashSet<&Id> = before.iter().collect();
                 if b.size().length() > 5.0 {
-                    for r in rows { if self.p.tracks[r.track].locked { continue; } for c in &self.p.tracks[r.track].clips { if self.rect(body, r, c).intersects(b) && !s.contains(&c.id) { s.push(c.id.clone()); } } }
+                    for r in rows { if self.p.tracks[r.track].locked { continue; } for c in &self.p.tracks[r.track].clips { if self.rect(body, r, c).intersects(b) && !known.contains(&c.id) { s.push(c.id.clone()); } } }
                     ui.painter_at(body).rect(b, 2.0, AMBER.gamma_multiply(0.12), Stroke::new(1.0, AMBER), StrokeKind::Inside);
                 }
                 self.sel = s;
@@ -359,7 +363,7 @@ impl App {
         let lanes = Rect::from_min_max(pos2(body.left(), body.top() + RULER), body.max);
         let on = ui.painter_at(lanes);
         for r in rows { let y = body.top() + r.y - self.view.y; on.rect_filled(Rect::from_min_size(pos2(body.left(), y), vec2(body.width(), r.h)), 0.0, BACK.gamma_multiply(0.6)); }
-        let (ghosts, shift, target) = match &self.view.drag { Some(Drag::Move { ids, moved: true, delta, target, .. }) => (ids.clone(), *delta, Some(target.clone())), _ => (vec![], 0.0, None) };
+        let (ghosts, shift, target): (std::collections::HashSet<Id>, _, _) = match &self.view.drag { Some(Drag::Move { ids, moved: true, delta, target, .. }) => (ids.iter().cloned().collect(), *delta, Some(target.clone())), _ => (Default::default(), 0.0, None) };
         for r in rows {
             let tr = &p.tracks[r.track];
             let y = body.top() + r.y - self.view.y;
@@ -378,7 +382,7 @@ impl App {
             on.text(lanes.center(), Align2::CENTER_CENTER, t("Import a video and click it, or drag it here."), FontId::proportional(14.0), DIM);
         }
         // Where a new layer can be made
-        let carried = self.view.drop.is_some() || p.clips().any(|c| c.kind != ClipKind::Audio && ghosts.contains(&c.id));
+        let carried = self.view.drop.is_some() || !ghosts.is_empty() && p.clips().any(|c| c.kind != ClipKind::Audio && ghosts.contains(&c.id));
         if carried && p.clips().next().is_some() {
             let q = Rect::from_min_size(pos2(body.left() + 4.0, body.top() + RULER + 2.0), vec2(body.width() - 8.0, NEW));
             on.rect(q, 5.0, AMBER.gamma_multiply(0.08), Stroke::new(1.0, AMBER.gamma_multiply(0.5)), StrokeKind::Inside);
@@ -387,6 +391,7 @@ impl App {
         // What is carried
         if !ghosts.is_empty() {
             let magnet = p.magnet;
+            let edges: Vec<f64> = p.tracks.iter().filter(|t| t.kind == TrackKind::Main).flat_map(|t| &t.clips).filter(|k| !ghosts.contains(&k.id)).flat_map(|k| [k.start, k.end()]).chain([0.0]).collect();
             for id in &ghosts {
                 let Some((tr, n)) = p.find(id) else { continue };
                 let c = &p.tracks[tr].clips[n];
@@ -400,7 +405,7 @@ impl App {
                 // Where it goes on a main track without gaps
                 if magnet && p.tracks[row.track].kind == TrackKind::Main && target != Some(Target::NewAbove) {
                     let at = c.start + shift;
-                    let cut = p.tracks[row.track].clips.iter().filter(|k| !ghosts.contains(&k.id)).flat_map(|k| [k.start, k.end()]).chain([0.0]).min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs())).unwrap_or(0.0);
+                    let cut = edges.iter().copied().min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs())).unwrap_or(0.0);
                     let x = self.x(body, cut);
                     on.vline(x, q.y_range(), Stroke::new(3.0, AMBER));
                 }
@@ -506,9 +511,9 @@ impl App {
         let known = self.post.ctx.data(|d| d.get_temp::<(bool, f64)>(id));
         if known.is_none_or(|k| now - k.1 >= 5.0) {
             // A disk that sleeps must not stop the window
-            self.post.ctx.data_mut(|d| d.insert_temp(id, (known.is_some_and(|k| k.0), now)));
+            self.post.ctx.data_mut(|d| d.insert_temp(id, (known.is_some_and(|k| k.0), f64::INFINITY)));
             let path = s.path.clone();
-            self.post.run(move |post| { let v = !std::path::Path::new(&path).exists(); post.ctx.data_mut(|d| d.insert_temp(id, (v, now))); if known.map(|k| k.0) != Some(v) && (v || known.is_some()) { post.ctx.request_repaint(); } });
+            self.post.run(move |post| { let v = !std::path::Path::new(&path).exists(); let now = post.ctx.input(|i| i.time); post.ctx.data_mut(|d| d.insert_temp(id, (v, now))); if known.map(|k| k.0) != Some(v) && (v || known.is_some()) { post.ctx.request_repaint(); } });
         }
         known.is_some_and(|k| k.0)
     }

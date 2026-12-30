@@ -34,7 +34,7 @@ fn load(url: &str, to: &Path, bytes: u64, sum: &str, stop: &AtomicBool, mut step
         let mut r = agent.get(url).header("Range", &format!("bytes={have}-")).call().map_err(|e| bad(&e))?;
         // A piece from another place would spoil everything that is there already
         let place = r.headers().get("Content-Range").and_then(|x| x.to_str().ok()).map(|x| x.starts_with(&format!("bytes {have}-")));
-        match r.status().as_u16() { 206 if place != Some(false) => {} 206 | 416 => { f.set_len(0).map_err(|e| bad(&e))?; return Err(bad(&t("the connection was lost. Try again, it goes on from here."))); } 200 => { f.set_len(0).map_err(|e| bad(&e))?; have = 0; } s => return Err(bad(&s)) }
+        match r.status().as_u16() { 206 if have == 0 && place.is_none() || place == Some(true) => {} 206 | 416 => { f.set_len(0).map_err(|e| bad(&e))?; return Err(bad(&t("the connection was lost. Try again, it goes on from here."))); } 200 => { f.set_len(0).map_err(|e| bad(&e))?; have = 0; } s => return Err(bad(&s)) }
         let mut from = r.body_mut().as_reader().take(bytes - have + 1);
         let mut b = vec![0; 1 << 17];
         loop {
@@ -68,7 +68,7 @@ mod tests {
             let q = String::from_utf8_lossy(&b[..k]).to_lowercase();
             let from: usize = q.split("bytes=").nth(1).and_then(|x| x.split('-').next()).and_then(|x| x.parse().ok()).unwrap_or(0);
             let body = &data[from..];
-            let _ = write!(c, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = write!(c, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len() - 1, data.len(), body.len());
             let _ = c.write_all(if n == 0 { &body[..cut.min(body.len())] } else { body });
         });
         format!("http://{a}/f")

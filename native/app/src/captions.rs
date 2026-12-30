@@ -46,8 +46,8 @@ impl App {
                 let kit = if s.online { None } else { vidiem_engine::hear::kit() };
                 let sound = vidiem_engine::sound::Mixer::default().speech(&q, 0.0, q.duration());
                 if let Some(kit) = kit {
-                    post.say(Say::Captions(Step::Heard(0.0)));
-                    let heard = |x| post.say(Say::Captions(Step::Heard(x)));
+                    post.say(Say::Captions(stop.clone(), Step::Heard(0.0)));
+                    let heard = |x| post.say(Say::Captions(stop.clone(), Step::Heard(x)));
                     let (words, _) = match &own {
                         Some(o) => vidiem_engine::hear::words_own(&kit, o, &s.speech, &sound, &stop, heard),
                         None => vidiem_engine::hear::words(&kit, &fetch::place(fetch::model(&s.listen)), &s.speech, &sound, &stop, heard),
@@ -61,7 +61,7 @@ impl App {
                 let (mut cues, mut cost) = (vec![], None);
                 for (n, c) in parts.iter().enumerate() {
                     if stop.load(Relaxed) { return Err(String::new()); }
-                    post.say(Say::Captions(Step::Part(n + 1, parts.len())));
+                    post.say(Say::Captions(stop.clone(), Step::Part(n + 1, parts.len())));
                     let wav = wav_file({ let to = ((c.to * 16000.0) as usize).min(sound.len()); &sound[((c.from * 16000.0) as usize).min(to)..to] }, 16000.0);
                     let a = ask(&s.key, &request_body(&to_base64(&wav), &s.model, (!s.speech.is_empty()).then_some(s.speech.as_str())))?;
                     if let Some(k) = a.cost { *cost.get_or_insert(0.0) += k; }
@@ -70,7 +70,7 @@ impl App {
                 Ok((cues, cost))
             })();
             if stop.load(Relaxed) { return; }
-            post.say(Say::Captions(match r { Ok((c, k)) => Step::Done(p.id.clone(), c, k), Err(e) => Step::Failed(e) }));
+            post.say(Say::Captions(stop.clone(), match r { Ok((c, k)) => Step::Done(p.id.clone(), c, k), Err(e) => Step::Failed(e) }));
         });
     }
     fn load_model(&mut self) {
@@ -79,11 +79,13 @@ impl App {
         let m = fetch::model(&self.settings.listen);
         self.post.run(move |post| {
             let mut told = 0;
-            let r = fetch::get(m, &stop, |x| { let n = (x * 100.0) as u32; if n != told { told = n; post.say(Say::Captions(Step::Loaded(x))); } });
-            if !stop.load(Relaxed) { post.say(Say::Captions(match r { Ok(()) => Step::Ready, Err(e) => Step::Failed(e) })); }
+            let r = fetch::get(m, &stop, |x| { let n = (x * 100.0) as u32; if n != told { told = n; post.say(Say::Captions(stop.clone(), Step::Loaded(x))); } });
+            if !stop.load(Relaxed) { post.say(Say::Captions(stop.clone(), match r { Ok(()) => Step::Ready, Err(e) => Step::Failed(e) })); }
         });
     }
-    pub fn captions_step(&mut self, s: Step) {
+    pub fn captions_step(&mut self, run: Arc<AtomicBool>, s: Step) {
+        // What a stopped run still says does not belong to the one after it
+        if !self.captions.busy.as_ref().is_some_and(|b| Arc::ptr_eq(&b.0, &run)) { return; }
         match s {
             Step::Part(a, b) => if let Some(x) = &mut self.captions.busy { x.1 = tf("Part {0}", format!("{a} / {b}")); },
             Step::Heard(x) => if let Some(b) = &mut self.captions.busy { b.1 = tf("Recognising the speech: {0}", format!("{:.0}%", x * 100.0)); },

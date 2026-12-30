@@ -300,7 +300,7 @@ pub fn export(device: &wgpu::Device, queue: &wgpu::Queue, p: Arc<Project>, o: Op
                         let t = from + (i as f64 + 0.001) / o.fps;
                         let items: Vec<Item> = scene.items(&p, t, w, h, &mut from_files);
                         if let Some(e) = from_files.failed.take() { bail!("{e}"); }
-                        if i % 30 == 0 { from_files.readers.retain(|_, r| r.used.elapsed() < Duration::from_secs(3)); }
+                        if i % 30 == 0 { from_files.readers.retain(|id, r| r.used.elapsed() < Duration::from_secs(3) && p.clip(id).is_none_or(|c| c.end() + 3.0 > t)); }
                         let t = comp.draw(&items, w, h, background, t);
                         if back.full() && !send(&mut back)? { return Ok(()); }
                         back.put(t);

@@ -25,7 +25,7 @@ pub enum Say {
     Opened(PathBuf),
     Folder(PathBuf),
     Export(crate::export::Step),
-    Captions(crate::captions::Step),
+    Captions(Arc<std::sync::atomic::AtomicBool>, crate::captions::Step),
     Ai(crate::ai::Step),
     Frozen { clip: Id, at: f64, picture: Result<Source, String> },
     Volume(Id, f64),
@@ -121,6 +121,7 @@ impl App {
         self.save_now();
         self.player.stop();
         self.outside = None;
+        for s in &self.p.sources { self.thumbs.forget(&s.id); self.waves.forget(&s.id); }
         self.history = History::new(p);
         self.p = self.history.now().clone();
         self.saved = self.p.changed;
@@ -131,7 +132,7 @@ impl App {
         self.preview.forget();
         self.sel.clear();
         // Nothing of the last project may stay: its picture would become the cover of this one
-        self.shown = None;
+        if let Some((id, _)) = self.shown.take() { self.state.renderer.write().free_texture(&id); }
         self.export.fresh();
         self.stop_captions();
         self.view = View::default();
@@ -391,7 +392,7 @@ impl App {
                 Say::Opened(f) => self.open_file(&f),
                 Say::Folder(f) => { self.settings.export_folder = f.to_string_lossy().into(); let _ = self.settings.save(); }
                 Say::Export(s) => self.export_step(s),
-                Say::Captions(s) => self.captions_step(s),
+                Say::Captions(run, s) => self.captions_step(run, s),
                 Say::Ai(s) => self.ai_step(s),
                 Say::Frozen { clip, at, picture } => match picture { Ok(s) => { if let Some(id) = self.edit(None, |p| p.freeze(&clip, at, s, 2.0)) { self.sel = vec![id]; } } Err(e) => self.toast(e, true) },
                 Say::Volume(id, v) => { self.edit(None, |p| p.update(&[id], |c| { c.keys.remove(&KeyProperty::Volume); c.volume = round(v); })); }

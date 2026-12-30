@@ -168,11 +168,20 @@ fn heard<'a>(p: &'a Project, from: f64, to: f64) -> impl Iterator<Item = Part<'a
     })).filter(move |(c, a, b)| !c.off && !c.muted && c.start - a < to && c.end() + b > from).filter_map(|(c, a, b)| p.source_of(c).filter(|s| s.has_audio).map(|s| (c, s, a, b)))
 }
 
+/// Sound files that are open at the same time
+const OPEN: usize = 24;
 #[derive(Default)]
-pub struct Mixer { files: HashMap<Id, Option<SoundFile>>, noise: HashMap<Id, Option<Arc<Vec<f32>>>>, /** Effects with a memory, and the sample each one expects next */ voices: HashMap<Id, (Effects, i64)>, bare: bool }
+pub struct Mixer { files: HashMap<Id, (Option<SoundFile>, u64)>, count: u64, noise: HashMap<Id, Option<Arc<Vec<f32>>>>, /** Effects with a memory, and the sample each one expects next */ voices: HashMap<Id, (Effects, i64)>, bare: bool }
 
 impl Mixer {
-    fn file(&mut self, s: &Source) -> Option<&mut SoundFile> { self.files.entry(s.id.clone()).or_insert_with(|| SoundFile::open(&s.path).ok()).as_mut() }
+    fn file(&mut self, s: &Source) -> Option<&mut SoundFile> {
+        self.count += 1;
+        // Every open file holds memory: in a project with hundreds of them the one not heard for longest is closed
+        if self.files.len() >= OPEN && !self.files.contains_key(&s.id) && let Some(old) = self.files.iter().min_by_key(|x| x.1.1).map(|x| x.0.clone()) { self.files.remove(&old); }
+        let f = self.files.entry(s.id.clone()).or_insert_with(|| (SoundFile::open(&s.path).ok(), 0));
+        f.1 = self.count;
+        f.0.as_mut()
+    }
     /// After a file was found again somewhere else
     pub fn forget(&mut self) { self.files.clear(); self.noise.clear(); self.voices.clear(); }
 
@@ -268,8 +277,10 @@ impl Mixer {
             let from = ((c.input + local) * R).round() as i64;
             self.load(c, s, from, many)
         } else if plain && !c.pitch {
-            let zero = (c.input * R).round() as i64;
-            let f0 = (local * R).round() as i64;
+            // Counted from a moment before the clip: a transition also needs the sound before its start
+            const AHEAD: i64 = RATE as i64 * 60;
+            let zero = (c.input * R).round() as i64 - (AHEAD as f64 * c.speed).round() as i64;
+            let f0 = (local * R).round() as i64 + AHEAD;
             let need = source_needed(f0, many, c.speed, R);
             let from = (need.from * R).floor() as i64;
             let [l, r] = self.load(c, s, zero + from, ((need.to * R).ceil() as i64 - from).max(0) as usize);
@@ -413,6 +424,22 @@ mod tests {
             assert!(quiet > top * 0.6, "{name}: hole {quiet} of {top}");
             assert!(jump < top * 0.2, "{name}: crack {jump} of {top}");
         }
+    }
+    #[test] fn a_fast_clip_is_heard_before_its_start() {
+        let Some((p, mut c)) = tone() else { return };
+        for speed in [0.5, 1.0, 1.5] {
+            (c.speed, c.input, c.start) = (speed, 2.0, 5.0);
+            let x = Mixer::default().raw(&c, &p.sources[0], (4.5 * R) as i64, RATE);
+            let quiet = x[0].chunks(480).map(|c| c.iter().fold(0.0f32, |m, v| m.max(v.abs()))).fold(1.0, f32::min);
+            assert!(quiet > 0.05, "{speed}: hole {quiet}");
+        }
+    }
+    #[test] fn only_some_files_stay_open() {
+        let Some((p, _)) = tone() else { return };
+        let mut m = Mixer::default();
+        for n in 0..100 { let s = Source { id: format!("s{n}"), ..p.sources[0].clone() }; assert!(m.file(&s).is_some()); }
+        assert_eq!(m.files.len(), OPEN);
+        assert!(m.files.contains_key("s99"));
     }
     #[test] fn wave_is_whole() { let Some((p, _)) = tone() else { return }; let v = peaks(&p.sources[0].path, |_| true).unwrap(); assert!((v.len() as i64 - 800).abs() < 5, "{}", v.len()); assert!(v[400] > 20); }
     #[test] fn a_transition_mixes_both_sounds() {

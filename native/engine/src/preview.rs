@@ -66,10 +66,13 @@ impl Preview {
         // What comes next is opened before it is needed
         if rate != 0.0 {
             let now: Vec<&str> = seen(p, time).iter().flat_map(|s| [Some(s.clip.id.as_str()), s.next.map(|n| n.id.as_str())]).flatten().collect();
-            for (c, s) in p.tracks.iter().filter(|t| !t.hidden && t.kind != TrackKind::Audio).flat_map(|t| &t.clips).filter(|c| c.kind == ClipKind::Video && !c.off && !now.contains(&c.id.as_str())).filter_map(|c| p.source_of(c).map(|s| (c, s))) {
+            let mut soon: Vec<_> = p.tracks.iter().filter(|t| !t.hidden && t.kind != TrackKind::Audio).flat_map(|t| &t.clips).filter(|c| c.kind == ClipKind::Video && !c.off && !now.contains(&c.id.as_str())).filter_map(|c| {
                 let (gap, edge) = if rate > 0.0 { (c.start - time, c.start) } else { (time - c.end(), c.end() - 1e-3) };
-                if gap >= 0.0 && gap < 1.0 * rate.abs() { let v = speed(c, edge, rate); self.live.reader(c, s).at(frame_time(c, s, edge), v); }
-            }
+                (gap >= 0.0 && gap < 1.0 * rate.abs()).then_some((gap, edge, c))
+            }).collect();
+            // Fast playing over many short clips must not open dozens of files at once
+            soon.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, edge, c) in soon.into_iter().take(6) { if let Some(s) = p.source_of(c) { let v = speed(c, edge, rate); self.live.reader(c, s).at(frame_time(c, s, edge), v); } }
         }
         // Standing still, a closed reader costs only its next start
         // While playing, what was passed is not needed again
@@ -79,7 +82,7 @@ impl Preview {
     }
     pub fn take_failed(&mut self) -> Vec<String> { std::mem::take(&mut self.live.failed) }
     /// After files were found again
-    pub fn forget(&mut self) { self.live.readers.clear(); }
+    pub fn forget(&mut self) { self.live.readers.clear(); self.items.clear(); self.scene = Scene::default(); }
 }
 struct Speeds<'a> { live: &'a mut Live, project: &'a Project, time: f64, rate: f64 }
 impl Pictures for Speeds<'_> {

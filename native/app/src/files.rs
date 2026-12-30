@@ -16,14 +16,22 @@ impl Default for Settings {
         Self { turkish: l.starts_with("tr"), key: String::new(), model: "openai/whisper-large-v3-turbo".into(), speech: String::new(), online: false, listen: "turbo".into(), helper: "anthropic/claude-haiku-5.5".into(), export_short: 1080, export_fps: 0.0, export_quality: 1, export_codec: 0, export_folder: String::new(), sharp: 0, again: false, lines: 0, order: 0, volume: 1.0, mute: false }
     }
 }
+/// A damaged file is put aside, so that the next save does not take away what can still be read by hand
+fn kept<T: Default + serde::de::DeserializeOwned>(name: &str) -> T {
+    let f = folder().join(name);
+    let Ok(d) = std::fs::read(&f) else { return T::default() };
+    serde_json::from_slice(&d).unwrap_or_else(|_| { let _ = std::fs::rename(&f, free(&folder(), name, "broken")); T::default() })
+}
+/// A file name that is not taken: nothing that was put aside earlier is overwritten
+fn free(dir: &Path, name: &str, end: &str) -> PathBuf { (1..).map(|n| dir.join(if n == 1 { format!("{name}.{end}") } else { format!("{name}-{n}.{end}") })).find(|p| !p.exists()).unwrap_or_default() }
 impl Settings {
-    pub fn load() -> Self { std::fs::read_to_string(folder().join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+    pub fn load() -> Self { kept("settings.json") }
     pub fn save(&self) -> Result<()> { write(&folder().join("settings.json"), serde_json::to_string_pretty(self)?.as_bytes()) }
 }
 /// A look or text style that the user keeps for other projects
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Mine { pub name: String, pub clip: Clip }
-pub fn mine() -> Vec<Mine> { std::fs::read_to_string(folder().join("looks.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+pub fn mine() -> Vec<Mine> { kept("looks.json") }
 pub fn keep_mine(l: &[Mine]) -> Result<()> { write(&folder().join("looks.json"), serde_json::to_string(l)?.as_bytes()) }
 /// Only the user can read what is written
 pub fn write(path: &Path, data: &[u8]) -> Result<()> {
@@ -85,9 +93,7 @@ pub fn bring_back(g: &Gone) -> Result<()> {
     let to = projects().join(format!("{id}.json"));
     if g.broken {
         let p = earlier(&id).into_iter().find_map(|(_, f)| read(&f).ok()).context("no earlier version")?;
-        let mut aside = g.path.clone().into_os_string();
-        aside.push(".broken");
-        std::fs::rename(&g.path, aside)?;
+        std::fs::rename(&g.path, free(&projects(), &format!("{id}.json"), "broken"))?;
         return write(&to, p.write().as_bytes());
     }
     anyhow::ensure!(!to.exists(), "a project with this name is there already");
@@ -97,6 +103,8 @@ pub fn bring_back(g: &Gone) -> Result<()> {
 pub fn save_cover(id: &str, png: &[u8]) { if safe(id) { let _ = write(&projects().join(format!("{id}.png")), png); } }
 pub fn read(path: &Path) -> Result<Project> {
     let mut p = Project::read(&std::fs::read_to_string(path)?).map_err(|e| anyhow::anyhow!(e))?;
+    // In the list the file name counts: a copied file still has the id of the first one inside and would overwrite it
+    if path.parent() == Some(&projects()) { p.id = path.file_stem().unwrap_or_default().to_string_lossy().into_owned(); }
     if !safe(&p.id) { p.id = new_id(); }
     Ok(p)
 }
@@ -107,6 +115,33 @@ pub fn list() -> Vec<Known> {
     v
 }
 /// Into the folder "deleted", so that a mistake can be repaired by hand
-pub fn remove(k: &Known) -> Result<()> { let d = folder().join("deleted"); std::fs::create_dir_all(&d)?; std::fs::rename(&k.path, d.join(format!("{}.json", k.id)))?; let _ = std::fs::remove_file(&k.cover); Ok(()) }
+pub fn remove(k: &Known) -> Result<()> { let d = folder().join("deleted"); std::fs::create_dir_all(&d)?; std::fs::rename(&k.path, free(&d, &k.id, "json"))?; let _ = std::fs::remove_file(&k.cover); Ok(()) }
 /// Where recordings and single pictures go
 pub fn media() -> PathBuf { let d = folder().join("media"); let _ = std::fs::create_dir_all(&d); d }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn nothing_is_overwritten() {
+        let d = std::env::temp_dir().join(format!("vidiem-files-{}", std::process::id()));
+        // No other test of the program reads this
+        unsafe { std::env::set_var("XDG_DATA_HOME", &d); }
+        let mut p = Project::new("first", 1920, 1080, 30.0);
+        p.id = "main".into();
+        save(&p).unwrap();
+        let (main, copy) = (projects().join("main.json"), projects().join("copy.json"));
+        std::fs::copy(&main, &copy).unwrap();
+        let mut q = read(&copy).unwrap();
+        q.name = "second".into();
+        save(&q).unwrap();
+        assert_eq!((read(&main).unwrap().name.as_str(), read(&copy).unwrap().name.as_str()), ("first", "second"));
+        for _ in 0..3 { save(&p).unwrap(); let l = list(); remove(l.iter().find(|k| k.id == "main").unwrap()).unwrap(); }
+        assert_eq!(gone().len(), 3);
+        for g in gone() { bring_back(&g).unwrap(); }
+        assert_eq!(list().len(), 4);
+        write(&folder().join("settings.json"), b"{\"key\": \"abc\", ").unwrap();
+        assert!(Settings::load().key.is_empty());
+        assert!(std::fs::read_to_string(folder().join("settings.json.broken")).unwrap().contains("abc"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
