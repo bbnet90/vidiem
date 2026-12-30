@@ -1,7 +1,7 @@
 # ViDiem
 
 A video editor for Linux that works on your own computer. No account, no upload, no server.
-Version 0.5.0 is written in Rust and draws everything on the graphics card. It is still a test version.
+Written in Rust; the graphics card draws everything. It is still young: please [report](https://github.com/bbnet90/vidiem/issues) what does not work.
 
 ## What it does
 
@@ -21,13 +21,32 @@ Your videos are never changed or copied into the project.
 
 ## Install
 
-It needs Rust to build, the FFmpeg 9 and ALSA libraries of your system, and a graphics card with Vulkan.
+Download [ViDiem-linux-x86_64.tar.gz](https://github.com/bbnet90/vidiem/releases/latest/download/ViDiem-linux-x86_64.tar.gz), then:
 
 ```sh
-sh native/install.sh
+tar xf ViDiem-linux-x86_64.tar.gz
+sh vidiem/install.sh
 ```
 
-Then open ViDiem from the app menu, or type `vidiem`. Recording needs `pw-record` (PipeWire). Finding people needs `libonnxruntime.so` (ONNX Runtime) and `modnet.onnx` (MODNet) in `native/ai`; without them the rest works. Captions on your own computer need `vidiem-listen`: `sh native/listen/build.sh` builds it into the same folder, with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+No password is needed; it is installed for your user only. Open **ViDiem** from the app menu, or type `vidiem`. It brings its own FFmpeg.
+
+| Needs | |
+|---|---|
+| Processor | 64-bit Intel or AMD, from about 2013 or newer |
+| Graphics | a card or chip with Vulkan |
+| System | as new as Ubuntu 22.04, Debian 12 or openSUSE Leap 16 |
+
+Tried on Ubuntu 22.04 and 24.04, Debian 12, Fedora 43 and 45, Arch and openSUSE Leap 16; with real graphics cards only on Fedora (NVIDIA and Intel). AMD cards are not tried yet.
+
+**Remove:** delete `~/.local/lib/vidiem`, `~/.local/bin/vidiem`, `~/.local/share/applications/io.github.bbnet90.ViDiem.desktop` and `~/.local/share/icons/hicolor/scalable/apps/io.github.bbnet90.ViDiem.svg`. Your projects, recordings, speech models and settings (with your OpenRouter key, if you gave one) are in `~/.local/share/vidiem`; delete that folder only if you want to lose them too.
+
+### Build it yourself
+
+You need Rust, clang, and the development files of FFmpeg 9, ALSA, fontconfig, Wayland and libxkbcommon. Then run `sh native/install.sh`. Finding people needs `libonnxruntime.so` (ONNX Runtime) and `modnet.onnx` (MODNet) in `native/ai`; without them the rest works. Captions on your own computer need `vidiem-listen`: `sh native/listen/build.sh` builds it into the same folder, with [whisper.cpp](https://github.com/ggml-org/whisper.cpp); run the installer again afterwards. How the download is made: [native/package](native/package/README.md).
+
+## Privacy
+
+ViDiem opens only files on your computer and sends nothing by itself. It uses the internet for three things, each only when you ask: downloading a speech model (Hugging Face), captions through OpenRouter, and the AI panel. Your key is kept in `~/.local/share/vidiem/settings.json`, which only your user can read.
 
 ## Not there yet
 
@@ -38,4 +57,4 @@ Clips inside clips, taking the voice out of a song, text to speech, screen recor
 `cargo test --release` in `native` runs the tests. `core` holds the rules of editing, `engine` reads, draws, mixes and exports, `app` is the window.
 The first version in TypeScript is in `src` and `linux`: [docs/architecture.md](docs/architecture.md).
 
-MIT licence. The window uses egui (MIT/Apache-2.0), [Lucide](https://lucide.dev) icons (ISC) and the Inter typeface (OFL). Speech is recognised with whisper.cpp, the Whisper models of OpenAI and Silero VAD (all MIT).
+[MIT licence](LICENSE). The download also contains FFmpeg built with x264 and x265, so as a whole it is under the GNU GPL, version 2 or later; the sources are next to it on the release page and all licence texts are in its folder `licenses`. The window uses egui (MIT/Apache-2.0), [Lucide](https://lucide.dev) icons (ISC) and the Inter typeface (OFL). Speech is recognised with whisper.cpp, the Whisper models of OpenAI and Silero VAD (all MIT).

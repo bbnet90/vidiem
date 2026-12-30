@@ -12,6 +12,20 @@ pub fn init() {
     ONCE.get_or_init(|| { let _ = ff::init(); unsafe { ffi::av_log_set_level(ffi::AV_LOG_FATAL) } });
 }
 
+/// Opens a file on this computer and nothing else. Without this, a project or playlist made by somebody else
+/// could make FFmpeg load an address from the internet, or read from a pipe that never ends.
+pub fn open(path: &str) -> Result<ff::format::context::Input> {
+    init();
+    if !std::fs::metadata(path)?.is_file() { bail!("not a file"); }
+    let mut o = ff::Dictionary::new();
+    o.set("protocol_whitelist", "file");
+    // A photo called "a%03d.png" is one photo, not a series
+    o.set("pattern_type", "none");
+    Ok(ff::format::input_with_dictionary(&format!("file:{path}"), o)?)
+}
+
+/// The longest side of a picture in pixels; 8K video still fits
+const SIDE: f64 = 8192.0;
 const PICTURES: [&str; 11] = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "avif", "heic", "jxl", "svg"];
 
 pub fn seconds(ts: i64, base: ff::Rational) -> f64 { ts as f64 * f64::from(base.numerator()) / f64::from(base.denominator()) }
@@ -35,7 +49,7 @@ pub fn probe(path: &Path) -> Result<Source> {
     let size = std::fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?.len();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let input = ff::format::input(path).map_err(|e| anyhow!("{name}: {e}"))?;
+    let input = open(path.to_str().ok_or_else(|| anyhow!("{name}: the name is not readable"))?).map_err(|e| anyhow!("{name}: {e}"))?;
     let mut s = Source { id: new_id(), kind: SourceKind::Audio, name, path: path.to_string_lossy().into_owned(), duration: 0.0, width: 0, height: 0, fps: 0.0, has_audio: false, size };
     let length = if input.duration() > 0 { input.duration() as f64 / 1e6 } else { 0.0 };
     s.has_audio = input.streams().best(ff::media::Type::Audio).is_some();
@@ -162,7 +176,7 @@ impl Video {
     pub fn open(path: &str) -> Result<Self> { Self::open_with(path, true) }
     fn open_with(path: &str, hard: bool) -> Result<Self> {
         init();
-        let input = ff::format::input(path).with_context(|| format!("cannot open {path}"))?;
+        let input = open(path).with_context(|| format!("cannot open {path}"))?;
         let s = input.streams().best(ff::media::Type::Video).ok_or_else(|| anyhow!("no picture in {path}"))?;
         let (stream, base, turn) = (s.index(), s.time_base(), rotation(&s));
         let start = file_start(&input);
@@ -313,7 +327,8 @@ impl Video {
         self.finish(f, time).map(Some)
     }
     fn still_picture(&mut self) -> Result<Option<Frame>> {
-        self.seek(0.0).ok();
+        // FFmpeg cannot go back in a single JPEG: the file is opened again instead
+        if self.last.is_some() || self.ended { *self = Self::open_with(&self.path, false)?; }
         let Some((_, f)) = self.pull()? else { return Ok(None) };
         self.last = Some(0.0);
         self.finish(f, 0.0).map(Some)
@@ -344,12 +359,17 @@ impl Video {
         let space = f.color_space();
         let full = f.color_range() == ff::color::Range::JPEG || matches!(f.format(), P::YUVJ420P | P::YUVJ422P | P::YUVJ444P);
         let (wide, curve) = (f.color_primaries() == ff::color::Primaries::BT2020, match f.color_transfer_characteristic() { ff::color::TransferCharacteristic::SMPTE2084 => Curve::Pq, ff::color::TransferCharacteristic::ARIB_STD_B67 => Curve::Hlg, _ => Curve::Sdr });
-        let found = match kind(f.format()) {
+        // Some raw videos are stored upside down, with rows that go backwards in memory. The scaler turns them round.
+        let upright = |n: usize| unsafe { let f = &*f.as_ptr(); (0..n).all(|i| f.linesize[i] > 0 && !f.data[i].is_null()) };
+        // Graphics cards refuse pictures wider or higher than 8192 to 16384, and nobody sees the difference
+        let less = (SIDE / w.max(h) as f64).min(1.0);
+        let (tw, th) = if less < 1.0 { (((w as f64 * less) as u32).max(1), ((h as f64 * less) as u32).max(1)) } else { (w, h) };
+        let found = match kind(f.format()).filter(|k| less == 1.0 && upright(match k.0 { Layout::Semi => 2, Layout::Planar => 3, Layout::Rgba => 1 })) {
             Some(k) => k,
             None => {
                 let from = f.format();
                 if self.scaler.as_ref().is_none_or(|s| (s.0, s.1, s.2) != (from, w, h)) {
-                    self.scaler = Some((from, w, h, ff::software::scaling::Context::get(from, w, h, P::RGBA, w, h, ff::software::scaling::Flags::BILINEAR)?));
+                    self.scaler = Some((from, w, h, ff::software::scaling::Context::get(from, w, h, P::RGBA, tw, th, ff::software::scaling::Flags::BILINEAR)?));
                 }
                 let mut out = ff::frame::Video::empty();
                 self.scaler.as_mut().unwrap().3.run(&f, &mut out)?;
@@ -438,5 +458,25 @@ impl Frame {
             }
         }
         (w, h, out)
+    }
+}
+
+#[cfg(test)]
+mod harm {
+    use super::*;
+    #[test]
+    fn photos_can_be_read_again_and_again() {
+        for kind in ["jpg", "png", "bmp", "tiff", "webp"] {
+            let f = std::env::temp_dir().join(format!("vidiem-photo-{}%03d.{kind}", std::process::id()));
+            let made = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x48", "-frames:v", "1", "-update", "1", "-f", if kind == "webp" { "webp" } else { "image2" }]).arg(&f).status();
+            if !made.is_ok_and(|s| s.success()) || !f.exists() { continue; }
+            let mut v = Video::open(f.to_str().unwrap()).unwrap();
+            for t in [0.0, 3.0, 0.0] { assert_eq!(v.at(t, |_| true).unwrap().map(|p| (p.width(), p.height())), Some((64, 48)), "{kind}"); }
+            let _ = std::fs::remove_file(f);
+        }
+    }
+    #[test]
+    fn only_files_of_this_computer_are_opened() {
+        for bad in ["http://127.0.0.1:9/a.mp4", "concat:/etc/hostname", "pipe:0", "/dev/zero", "/tmp"] { assert!(open(bad).is_err(), "{bad}"); }
     }
 }

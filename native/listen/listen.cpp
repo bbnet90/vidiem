@@ -90,7 +90,7 @@ static bool speech(const char * model, const std::vector<float> & sound, int thr
                 while (e - i > 2400) {
                     // Too long for one look: cut at the quietest fifth of a second
                     int cut = i + 2400; float least = 1e9f;
-                    for (int k = i + 1200; k < i + 2400; k++) { float x = 0; for (int j = -10; j < 10; j++) x += loud[k + j]; if (x < least) { least = x; cut = k; } }
+                    for (int k = i + 1200; k < std::min(i + 2400, count - 9); k++) { float x = 0; for (int j = -10; j < 10; j++) x += loud[k + j]; if (x < least) { least = x; cut = k; } }
                     all.push_back({ i / 100.0, cut / 100.0, false }); i = cut;
                 }
                 if (e - i >= 40) all.push_back({ i / 100.0, e / 100.0, false });

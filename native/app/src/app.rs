@@ -204,7 +204,12 @@ impl App {
     pub fn stop_run(&mut self) { self.history.stop_run(); }
     pub fn undo(&mut self) { if self.history.undo() { self.took(); } }
     pub fn redo(&mut self) { if self.history.redo() { self.took(); } }
-    pub fn toast(&mut self, text: impl Into<String>, bad: bool) { self.toasts.push(Toast { text: text.into(), bad, until: Instant::now() + Duration::from_secs(if bad { 8 } else { 4 }) }); self.post.ctx.request_repaint(); }
+    /// The same message is not shown twice at a time, it only stays longer
+    pub fn toast(&mut self, text: impl Into<String>, bad: bool) {
+        let t = Toast { text: text.into(), bad, until: Instant::now() + Duration::from_secs(if bad { 8 } else { 4 }) };
+        match self.toasts.iter_mut().find(|o| o.text == t.text) { Some(o) => *o = t, None => self.toasts.push(t) }
+        self.post.ctx.request_repaint();
+    }
 
     pub fn time(&mut self) -> f64 { self.player.time() }
     pub fn seek(&mut self, to: f64) {

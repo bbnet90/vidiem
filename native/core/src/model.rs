@@ -463,7 +463,9 @@ impl Project {
 
     /// Reads a saved project and repairs what cannot be right, so that nothing later has to check it again.
     pub fn read(text: &str) -> Result<Self, String> {
-        let mut p: Project = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        sane(&mut v);
+        let mut p: Project = serde_json::from_value(v).map_err(|e| e.to_string())?;
         if p.app != "vidiem" { return Err("not a ViDiem project".into()); }
         if p.format > 1 { return Err("made by a newer ViDiem".into()); }
         p.repair();
@@ -482,7 +484,7 @@ impl Project {
         let known: std::collections::HashSet<Id> = self.sources.iter().map(|s| s.id.clone()).collect();
         let mut seen = std::collections::HashSet::new();
         for t in &mut self.tracks {
-            t.clips.retain(|c| c.start.is_finite() && c.duration.is_finite() && c.duration >= MIN_CLIP - EPS && c.start >= 0.0
+            t.clips.retain(|c| c.start <= LONGEST && c.duration <= LONGEST && c.duration >= MIN_CLIP - EPS && c.start >= 0.0
                 && c.source.as_ref().is_none_or(|s| known.contains(s))
                 && (c.kind != ClipKind::Text || c.text.is_some()) && (c.kind != ClipKind::Shape || c.shape.is_some())
                 && (!matches!(c.kind, ClipKind::Video | ClipKind::Image | ClipKind::Audio) || c.source.is_some()));
@@ -520,6 +522,18 @@ impl Project {
             for c in &mut t.clips { if c.start < end - EPS { c.start = end; } end = c.end(); }
         }
         if !self.tracks.iter().any(|t| t.kind == TrackKind::Main) { self.tracks.insert(0, Track::new(TrackKind::Main)); }
+    }
+}
+
+/// Longer than eleven days is not a video but a damaged file
+const LONGEST: f64 = 1e6;
+/// Numbers that no part of a project can have, not even its date, would become endless later
+fn sane(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Number(n) if n.as_f64().is_none_or(|x| x.abs() > 1e15) => *v = 0.into(),
+        serde_json::Value::Array(l) => l.iter_mut().for_each(sane),
+        serde_json::Value::Object(m) => m.values_mut().for_each(sane),
+        _ => {}
     }
 }
 

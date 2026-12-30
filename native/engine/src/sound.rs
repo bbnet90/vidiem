@@ -40,7 +40,7 @@ unsafe impl Send for SoundFile {}
 impl SoundFile {
     pub fn open(path: &str) -> Result<Self> {
         crate::media::init();
-        let input = ff::format::input(path)?;
+        let input = crate::media::open(path)?;
         let s = input.streams().best(ff::media::Type::Audio).ok_or_else(|| anyhow!("no sound in {path}"))?;
         let (stream, base) = (s.index(), s.time_base());
         let mut c = ff::codec::context::Context::from_parameters(s.parameters())?;
